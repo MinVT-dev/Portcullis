@@ -92,11 +92,14 @@ Add a new file `portcullis/db/migrations/NNNN_what_it_does.sql` with the next nu
 
 ### Checking for spec drift
 
-`python -m tools.check_spec_drift` logs in with the AMP settings in `.env`, reads the spec through the
-panel's API browser, and prints the same report as `spec_diff` against the pinned spec. Exit code 0
-means nothing breaking, 1 breaking, 2 the spec couldn't be read. It removes the panel address
-(`servers`) from anything it saves with `--save`. If it can't find the spec, download it from the API
-browser and pass the file: `python -m tools.check_spec_drift webapi.json`.
+`python -m tools.check_spec_drift` logs in as the bot does (address and username from `.env`, password
+from the environment, `AMP_PASSWORD_FILE`, the OS keyring or `.env`), reads the spec the panel's API
+browser serves, and prints the same report as `spec_diff` against the pinned spec. It also prints the
+panel's build number, if the account may see the support diagnostics. Exit code 0 means nothing
+breaking, 1 breaking, 2 the spec couldn't be read. It removes the panel address (`servers`) from
+anything it saves with `--save`, and writes the build beside it as `.build.txt`. If it can't find the
+spec, download it from the API browser and pass the file:
+`python -m tools.check_spec_drift webapi.json`.
 
 This can't be a GitHub Actions job. GitHub's runners are on the internet, the panel is on a private
 network, and the spec is only served after a login with the bot's password. A self-hosted runner on
