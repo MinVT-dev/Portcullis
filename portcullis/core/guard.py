@@ -30,11 +30,13 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, TypeVar
 
+from portcullis.core.network import NetworkSnapshot
 from portcullis.core.port import AmpPort
 from portcullis.core.types import (
     Backup,
     BackupTimeline,
     DiskUsage,
+    GameInfo,
     Player,
     PowerAction,
     Schedule,
@@ -308,6 +310,9 @@ class GuardedPort:
     async def disk_usage(self, server: ServerId) -> DiskUsage:
         return await self._call(lambda: self.inner.disk_usage(server), read=True)
 
+    async def game_info(self, server: ServerId) -> GameInfo:
+        return await self._call(lambda: self.inner.game_info(server), read=True)
+
     async def recent_console(self, server: ServerId, limit: int = 50) -> list[str]:
         return await self._call(lambda: self.inner.recent_console(server, limit), read=True)
 
@@ -328,6 +333,9 @@ class GuardedPort:
 
     async def preview_expires_at(self) -> datetime | None:
         return await self._call(self.inner.preview_expires_at, read=True)
+
+    async def network_snapshot(self) -> NetworkSnapshot | None:
+        return await self._call(self.inner.network_snapshot, read=True)
 
     # ---------------------------------------------------------------- AmpPort: actions (never retried)
 

@@ -3,8 +3,9 @@
 
 Making a backup works on a real panel (2026-11-14); restoring and deleting haven't been seen working
 yet. Making one copies the settings of the newest existing one (the spec doesn't name the values),
-and AMP may pause or stop the server while it captures. Restoring needs Manage Server, the backups
-power for that server, and the server's name typed into a form. AMP's spec says it saves a PreRestore
+and AMP may pause or stop the server while it captures. Restoring and deleting are direct controls (bot owner,
+or someone the owner allowed for that server, see portcullis.bot.direct), and a restore needs the server's
+name typed into a form. AMP's spec says it saves a PreRestore
 backup of the current state first; the bot checks that one appeared and follows the restore until
 AMP reports it finished.
 Schedules can be run, switched on and off, deleted and their run history read. Creating them isn't

@@ -42,7 +42,7 @@ GATED = ("server.power", "backup.restore", "backup.delete")
 # One report per member and action within this window. Repeats are counted into the next one.
 ALERT_WINDOW = 600.0
 VERB = {"start": "Start", "stop": "Stop", "restart": "Restart", "update": "Update", "sleep": "Put to sleep",
-        "wake": "Wake"}
+        "wake": "Wake", "kill": "Force kill"}
 
 
 def action_label(node: str) -> str:

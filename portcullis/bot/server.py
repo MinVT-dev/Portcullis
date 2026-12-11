@@ -14,6 +14,7 @@ import discord
 from discord import app_commands
 
 from portcullis.assets import game_art
+from portcullis.bot import direct
 from portcullis.bot.backups import BackupView
 from portcullis.bot.banners import MAX_CARDS, THEMES, card_from, render_banner
 from portcullis.bot.base import (
@@ -29,13 +30,15 @@ from portcullis.bot.base import (
     valid_line,
     valid_template,
 )
-from portcullis.bot.cards import diagnostics_embed, status_embed
+from portcullis.bot.cards import diagnostics_embed, network_notes, status_embed
 from portcullis.bot.errors import plain_error
+from portcullis.bot.extras import extras_of
 from portcullis.bot.guard import Confirm, ask_power, needs_confirm
 from portcullis.bot.update_follow import follow_update, update_error
 from portcullis.core.console_rules import DENY_KEY, HIDE_KEY, blocked_word, hider, stored_denylist, stored_rules
+from portcullis.core.direct import DELETE, KILL, RESTORE
 from portcullis.core.relay import console_safe, escape
-from portcullis.core.types import PowerAction, ServerState, ServerStatus
+from portcullis.core.types import PowerAction, ServerState, ServerStatus, Unsupported
 from portcullis.db.repos import ServerRow
 
 log = logging.getLogger(__name__)
@@ -60,6 +63,11 @@ CONNECT_KEY = "connect_address"  # per-server setting: the address players type,
 START_KEY = "members_can_start"  # per-server setting: any member may start it (never stop it)
 START_COOLDOWN = 120.0  # seconds between member starts of one server
 WARNED = "restart_warned"
+KILL_VALUE = PowerAction.KILL.value
+# A backup made before an update: how long to wait for AMP to finish it. Discord lets the bot answer an
+# interaction for 15 minutes, and the update's own follow-up needs most of that, so the wait is short.
+BACKUP_POLL, BACKUP_CHECKS = 15.0, 24
+BACKUP_BUSY = {"running", "inprogress", "pending", "creating", "queued", "started", "working", "starting"}
 # Warnings as (seconds before the restart, text for players).
 WARN_STEPS = ((300, "5 minutes"), (60, "1 minute"))
 WARN_TEXT = "Server restart in {when}."
@@ -97,6 +105,20 @@ def console_block(lines: list[str]) -> str:
         kept.append(safe)
         size += len(safe) + 1
     return "```\n" + "\n".join(reversed(kept)) + "\n```"
+
+
+class KillConfirm(discord.ui.Modal):
+    """The form behind a force kill: type the server's name."""
+
+    def __init__(self, module: ServerModule, row: ServerRow) -> None:
+        super().__init__(title=f"Force kill {row.name}"[:45], timeout=120)
+        self.module, self.row = module, row
+        self.typed: discord.ui.TextInput[KillConfirm] = discord.ui.TextInput(
+            label="Type the server's name to confirm", placeholder=row.name[:100], max_length=100)
+        self.add_item(self.typed)
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        await self.module.kill_confirmed(interaction, self.row, self.typed.value)
 
 
 class PowerButtons(discord.ui.View):
@@ -274,12 +296,19 @@ class ServerModule(Module):
         elif status.state is ServerState.STOPPED and await self.ctx.settings.get(START_KEY, False, scope=row.shard_id):
             extra["view"] = PowerButtons(self, row, start_only=True)
         address = await self.ctx.settings.get(CONNECT_KEY, scope=row.shard_id)
-        await reply(interaction, embed=status_embed(row, status, address), **extra)
+        more = await extras_of(self.ctx).for_card(row.shard_id)
+        await reply(interaction, embed=status_embed(row, status, address if isinstance(address, str) else None,
+                                                    **more.kwargs()), **extra)
 
     async def server_power(self, interaction: discord.Interaction, server: str, action: str) -> None:
         if not await self.in_guild(interaction):
             return
         power = next((a for a in (*POWER_ACTIONS, *UNVERIFIED_ACTIONS) if a.value == action), None)
+        if action == KILL_VALUE:
+            row = await self.server(interaction, server)
+            if row is not None:
+                await self.force_kill(interaction, row)
+            return
         if power is None and action != WARNED:
             await reply(interaction, "Choose one of the actions in the list.")
             return
@@ -322,6 +351,9 @@ class ServerModule(Module):
             self.member_starts[row.shard_id] = time.monotonic()  # once it runs, not when it was asked
         if power in GOES_DOWN:
             self.ctx.expect_offline(row.shard_id)
+        if power is PowerAction.UPDATE and await direct.backup_first(self.ctx, row.shard_id) and \
+                not await self.backup_before_update(interaction, row):
+            return
         try:
             await self.ctx.port.power(row.shard_id, power)
         except Exception as exc:  # noqa: BLE001
@@ -351,6 +383,82 @@ class ServerModule(Module):
         if old is not None and not old.done():
             old.cancel()
         self.update_watch[row.shard_id] = asyncio.create_task(job, name=f"portcullis-update-{row.shard_id[:8]}")
+
+    # ---------------------------------------------------------------- force kill (a direct control)
+
+    async def force_kill(self, interaction: discord.Interaction, row: ServerRow) -> None:
+        """Ask for the server's name in a form, then end its process. Never a button, never in bulk."""
+        if not await self.in_guild(interaction) or not await direct.require(self.ctx, interaction, row, KILL):
+            return
+        try:  # a server that is already off needs no kill; a failed read just goes on to the question
+            status = await asyncio.wait_for(self.ctx.port.get_status(row.shard_id), QUICK_TIMEOUT)
+        except Exception:  # noqa: BLE001
+            status = None
+        if status is not None and status.state is ServerState.STOPPED:
+            await reply(interaction, f"{escape(row.name)} is already offline.")
+            return
+        await interaction.response.send_modal(KillConfirm(self, row))
+
+    async def kill_confirmed(self, interaction: discord.Interaction, row: ServerRow, typed: str) -> None:
+        if not await direct.require(self.ctx, interaction, row, KILL):  # the grant may have changed meanwhile
+            return
+        if typed.strip().casefold() != row.name.casefold():
+            await reply(interaction, "That wasn't the server's name, so nothing was killed.")
+            return
+        await interaction.response.defer(thinking=True)  # public: everyone sees who did it
+        self.ctx.expect_offline(row.shard_id)
+        try:
+            await self.ctx.port.power(row.shard_id, PowerAction.KILL)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("force kill of %s failed: %s", row.name, exc)
+            await self.ctx.audit.record(KILL, actor_id=interaction.user.id, shard_id=row.shard_id, result="failed",
+                                        detail={"error": short_error(exc)})
+            why = str(exc) if isinstance(exc, Unsupported) else plain_error(exc)
+            await reply(interaction, f"Couldn't kill {escape(row.name)}. {why}", ephemeral=False)
+            return
+        await self.ctx.audit.record(KILL, actor_id=interaction.user.id, shard_id=row.shard_id,
+                                    detail={"confirmed": True})
+        await reply(interaction, f"Force killed **{escape(row.name)}** (asked by {interaction.user.mention}). "
+                                 "Anything it hadn't saved is lost. Start it again with `/server power`.",
+                    ephemeral=False)
+
+    # ---------------------------------------------------------------- a backup before an update
+
+    async def backup_before_update(self, interaction: discord.Interaction, row: ServerRow) -> bool:
+        """Make a backup and wait for it. False means the update must not start (already answered)."""
+        name = escape(row.name)
+        try:
+            before = {b.id for b in await self.ctx.port.list_backups(row.shard_id)}
+            label = f"Before update {time.strftime('%Y-%m-%d %H:%M', time.gmtime())}"
+            await self.ctx.port.create_backup(row.shard_id, label)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("backup before update of %s failed: %s", row.name, exc)
+            await self.ctx.audit.record("server.power.update", actor_id=interaction.user.id, shard_id=row.shard_id,
+                                        result="failed", detail={"error": short_error(exc), "step": "backup"})
+            await reply(interaction, f"Couldn't make a backup of {name} first, so the update wasn't started. "
+                                     f"{plain_error(exc)} An owner can turn the backup off with `/admin safety`.",
+                        ephemeral=False)
+            return False
+        await reply(interaction, f"Making a backup of **{name}** first. The update starts when AMP says it is done.",
+                    ephemeral=False)
+        for _ in range(BACKUP_CHECKS):
+            await self.sleep(BACKUP_POLL)
+            try:
+                items = await self.ctx.port.list_backups(row.shard_id)
+            except Exception as exc:  # noqa: BLE001 - one failed read is not the backup failing
+                log.info("waiting for the backup of %s: %s", row.name, exc)
+                continue
+            fresh = [b for b in items if b.id not in before]
+            if fresh and all((b.status or "").replace(" ", "").lower() not in BACKUP_BUSY for b in fresh):
+                await self.ctx.audit.record("backup.create", actor_id=interaction.user.id, shard_id=row.shard_id,
+                                            detail={"name": label, "before_update": True})
+                return True
+        await self.ctx.audit.record("server.power.update", actor_id=interaction.user.id, shard_id=row.shard_id,
+                                    result="failed", detail={"step": "backup", "error": "not finished in time"})
+        await reply(interaction, f"The backup of **{name}** wasn't finished after "
+                                 f"{BACKUP_POLL * BACKUP_CHECKS / 60:.0f} minutes, so the update wasn't started. "
+                                 "Run it again once the backup is done.", ephemeral=False)
+        return False
 
     # ---------------------------------------------------------------- game licence (EULA)
 
@@ -669,23 +777,16 @@ class ServerModule(Module):
         embed.set_footer(text="Making a backup works on a real panel. Restoring and deleting are not yet seen "
                                     "working there.")
         can_make = await self.ctx.allowed(interaction.user, "backup.create", row.shard_id)
-        can_restore = self.ctx.access.is_admin(interaction.user) and \
-            await self.ctx.allowed(interaction.user, "backup.restore", row.shard_id)
-        can_delete = self.ctx.access.is_admin(interaction.user) and \
-            await self.ctx.allowed(interaction.user, "backup.delete", row.shard_id)
+        can_restore = can_delete = await direct.allowed(self.ctx, interaction.user, row)
         view = BackupView(self, row, items, owner_id=interaction.user.id, can_make=can_make,
                           can_restore=can_restore, can_delete=can_delete) \
             if can_make or can_restore or can_delete else None
         await reply(interaction, embed=embed, **({"view": view} if view is not None else {}))
 
-    async def may_restore(self, interaction: discord.Interaction, row: ServerRow, node: str = "backup.restore") -> bool:
-        """Restoring and deleting need Manage Server and the backups power for this server, checked again on
-        every press: roles can change while a panel is open."""
-        if self.ctx.access.is_admin(interaction.user) and await self.ctx.allowed(interaction.user, node, row.shard_id):
-            return True
-        await self.ctx.audit.record(node, actor_id=interaction.user.id, shard_id=row.shard_id, result="denied")
-        await reply(interaction, "That needs the Manage Server permission and the backups power for this server.")
-        return False
+    async def may_restore(self, interaction: discord.Interaction, row: ServerRow, node: str = RESTORE) -> bool:
+        """Restoring and deleting are direct controls (bot owner, or someone the owner allowed for this
+        server), checked again on every press: grants can change while a panel is open."""
+        return await direct.require(self.ctx, interaction, row, node)
 
     def backups_make(self, row: ServerRow):  # noqa: ANN201
         async def make(interaction: discord.Interaction) -> None:
@@ -704,7 +805,7 @@ class ServerModule(Module):
     async def restore_backup(self, interaction: discord.Interaction, row: ServerRow, backup_id: str,
                              name: str) -> None:
         """Check, start and then follow a restore, posting the outcome in the same channel."""
-        node = "backup.restore"
+        node = RESTORE
         if not await self.may_restore(interaction, row):
             return
         await interaction.response.defer(thinking=True)  # public: everyone sees who rolled the server back
@@ -790,7 +891,7 @@ class ServerModule(Module):
 
     def backups_delete(self, row: ServerRow, backup_id: str, name: str):  # noqa: ANN201
         async def delete(interaction: discord.Interaction) -> None:
-            if not await self.may_restore(interaction, row, "backup.delete"):
+            if not await self.may_restore(interaction, row, DELETE):
                 return
             await self._backup_job(interaction, row, "backup.delete",
                                    f"Deleting the backup **{escape(name)}** of {escape(row.name)}.",
@@ -832,7 +933,8 @@ class ServerModule(Module):
         except Exception as exc:  # noqa: BLE001 - the card says the figure is missing
             log.info("disk usage for %s unavailable: %s", row.name, exc)
             disk = None
-        await reply(interaction, embed=diagnostics_embed(row, status, disk, emojis=self.ctx.emojis))
+        notes = network_notes(await extras_of(self.ctx).snapshot(), row.shard_id)
+        await reply(interaction, embed=diagnostics_embed(row, status, disk, emojis=self.ctx.emojis, network=notes))
 
     def register(self, tree: app_commands.CommandTree) -> None:
         group = app_commands.Group(name="server", description="Game servers", guild_only=True)
@@ -872,7 +974,9 @@ class ServerModule(Module):
                                       for a in POWER_ACTIONS] +
                                      [app_commands.Choice(name="Restart with a warning in game chat", value=WARNED)] +
                                      [app_commands.Choice(name=label, value=a.value)
-                                      for a, label in UNVERIFIED_ACTIONS.items()])
+                                      for a, label in UNVERIFIED_ACTIONS.items()] +
+                                     [app_commands.Choice(name="Force kill (bot owner or granted)",
+                                                          value=KILL_VALUE)])
         async def server_power(interaction: discord.Interaction, server: str, action: str) -> None:
             await self.server_power(interaction, server, action)
 

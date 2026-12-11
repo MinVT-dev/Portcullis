@@ -13,6 +13,7 @@ from typing import Any
 import discord
 from discord import app_commands
 
+from portcullis.bot.bans import SharedBans
 from portcullis.bot.base import (
     BAD,
     GOOD,
@@ -125,6 +126,7 @@ class CommunityModule(Module):
         super().__init__(ctx)
         WhitelistDecision.module = self
         self.mojang = MojangLookup()
+        self.bans = SharedBans(ctx)
         self.id_asked: dict[int, float] = {}
 
     # ---------------------------------------------------------------- /whitelist
@@ -329,7 +331,7 @@ class CommunityModule(Module):
     # ---------------------------------------------------------------- /player moderate, watch, watchlist
 
     async def moderate(self, interaction: discord.Interaction, server: str, name: str, action: str,
-                       reason: str | None = None) -> None:
+                       reason: str | None = None, scope: str = "one") -> None:
         if not await self.in_guild(interaction):
             return
         if action not in MOD_KEYS:
@@ -345,6 +347,13 @@ class CommunityModule(Module):
         if reason is not None and not valid_reason(reason):
             await reply(interaction, "Keep the reason to one line of up to 100 characters, without "
                                      "quotes or symbols like ; | $ < >.")
+            return
+        if scope == "all":
+            if action == "kick":
+                await reply(interaction, "A kick only reaches one server. Choose ban or unban for every server.")
+                return
+            await self.bans.ask(interaction, row, name, action, reason,
+                                lambda i: self.bans.apply(i, row, name, action, reason))
             return
         template = await self.ctx.settings.get(action, scope=row.shard_id)
         if not template:
@@ -636,12 +645,26 @@ class CommunityModule(Module):
 
         @player.command(name="moderate", description="Kick, ban or unban a player (operators)")
         @app_commands.describe(server="The game server", name="The player's in-game name", action="What to do",
-                               reason="Shown to the player if the game supports it")
+                               reason="Shown to the player if the game supports it",
+                               scope="Ban or unban on this server only, or on every server of the game")
         @app_commands.autocomplete(server=self.autocomplete_server, name=self.autocomplete_player)
-        @app_commands.choices(action=[app_commands.Choice(name=label, value=key) for key, label in MOD_KEYS.items()])
+        @app_commands.choices(action=[app_commands.Choice(name=label, value=key) for key, label in MOD_KEYS.items()],
+                              scope=[app_commands.Choice(name="This server only", value="one"),
+                                     app_commands.Choice(name="Every server of this game (ban or unban)",
+                                                         value="all")])
         async def player_moderate(interaction: discord.Interaction, server: str, name: str, action: str,
-                                  reason: str | None = None) -> None:
-            await self.moderate(interaction, server, name, action, reason)
+                                  reason: str | None = None, scope: str = "one") -> None:
+            await self.moderate(interaction, server, name, action, reason, scope)
+
+        @player.command(name="bans", description="Names on the shared ban list of a server's game (operators)")
+        @app_commands.describe(server="Any server of the game")
+        @app_commands.autocomplete(server=self.autocomplete_server)
+        async def player_bans(interaction: discord.Interaction, server: str) -> None:
+            if not await self.in_guild(interaction):
+                return
+            row = await self.server(interaction, server)
+            if row is not None and await self.require_mod(interaction, "player.moderate.list", row.shard_id):
+                await self.bans.listing(interaction, row)
 
         @player.command(name="watch", description="Get a quiet note when a player joins (run again to stop; "
                                                    "operators)")

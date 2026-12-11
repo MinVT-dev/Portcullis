@@ -601,7 +601,7 @@ def test_command_tree() -> None:
         "server": ["banner", "console", "diagnostics", "list", "power", "power-all", "send", "status"],
         "backups": [], "setup": ["bot", "live", "relay", "server", "start"],
         "whitelist": ["add", "list", "remove", "request"], "link": [],
-        "player": ["id", "lookup", "moderate", "top", "watch", "watchlist"], "user": [], "Portcullis user": [],
+        "player": ["bans", "id", "lookup", "moderate", "top", "watch", "watchlist"], "user": [], "Portcullis user": [],
         "poll": ["create", "list"], "notify": [], "event": ["create", "list"], "help": [], "health": [],
         "audit": [],
         "admin": ["bot", "diagnostics", "export", "import"],

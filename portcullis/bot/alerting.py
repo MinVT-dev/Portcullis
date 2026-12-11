@@ -28,6 +28,7 @@ from typing import Any
 
 import discord
 
+from portcullis.bot.ack import ACK_FAMILY, ACK_KINDS, ack_view, acknowledged, clear_ack
 from portcullis.bot.base import ALERT_CHANNEL, ALERT_ROLE, NONE, Ctx, as_id, card, id_list
 from portcullis.core.relay import escape
 
@@ -127,6 +128,11 @@ class AlertRouter:
         if server is not None and alert.kind != "test" and await self.muted_until(server) is not None:
             log.info("alert %s for %s not sent: the server is muted", alert.kind, server)
             return False
+        if server is not None and alert.kind in ACK_FAMILY and await acknowledged(self.ctx, server, alert.kind):
+            log.info("alert %s for %s not sent: someone acknowledged the outage", alert.kind, server)
+            return False
+        if server is not None and alert.kind == "recovered":
+            await clear_ack(self.ctx, server)
         if alert.kind == "crash" and server is not None:
             alert = await self._crash_loop(server, alert)
             if alert is None:
@@ -189,7 +195,10 @@ class AlertRouter:
                 continue
             content, embed = render(group)
             ping = role if any(a.ping for a in group) else None
-            posted |= await self.ctx.post_to(channel_id, content, embed=embed, ping_role=ping, label="alert channel")
+            one = group[0] if len(group) == 1 else None
+            view = ack_view(one.kind, one.server) if one is not None and one.server and one.kind in ACK_KINDS else None
+            posted |= await self.ctx.post_to(channel_id, content, embed=embed, ping_role=ping, view=view,
+                                             label="alert channel")
         for user_id, group in dms.items():
             posted |= await self._dm(user_id, group)
         if posted:

@@ -86,6 +86,7 @@ class FakeAmp:
     roster_forbidden: bool = False
     refused_tickets: int = 0
     muted: list[web.WebSocketResponse] = field(default_factory=list)  # half-open sockets: never answer
+    has_kill: bool = True  # False: no /kill route, as on an AMP older than 3.0.5
     join_error: str | None = None  # when set, JoinShard with the right arguments fails with this error
     join_attempts: list[list[Any]] = field(default_factory=list)  # every JoinShard argument list received
     panel_script: str = "o=>o.invoke(`JoinShard`,e,t)"  # served as the panel's JavaScript
@@ -338,7 +339,10 @@ class FakeAmp:
     async def power(self, request: web.Request) -> web.Response:
         if not self._authed(request):
             return web.Response(status=401)
-        self.calls.append("power:" + request.match_info["action"])
+        action = request.match_info["action"]
+        if action == "kill" and not self.has_kill:  # an AMP older than 3.0.5 answers a missing route with a bare 404
+            return web.Response(status=404)
+        self.calls.append("power:" + action)
         return web.Response(status=202)
 
     async def snapshots(self, request: web.Request) -> web.Response:
@@ -459,7 +463,7 @@ class FakeAmp:
         app.router.add_get("/api/Shards/{id}/state", self.state)
         app.router.add_get("/api/Shards/{id}/users", self.users)
         app.router.add_get("/api/Shards/{id}/console/history", self.history)
-        app.router.add_post("/api/Shards/{id}/{action:start|stop|restart|sleep|wake|update}", self.power)
+        app.router.add_post("/api/Shards/{id}/{action:start|stop|restart|sleep|wake|update|kill}", self.power)
         app.router.add_get("/api/shards/{id}/snapshots", self.snapshots)
         app.router.add_post("/hubs/shard/negotiate", self.negotiate)
         app.router.add_get("/hubs/shard", self.hub)

@@ -7,8 +7,8 @@ Gatekeeper V3 had 117 slash commands. This table says where each one went. In Di
 Portcullis folds them into far fewer commands on purpose: settings live in `/setup` panels, actions on a thing are buttons on that thing, and choices are options. The jobs are kept; the command names mostly aren't.
 
 - **Same name:** 12
-- **Moved** (another command, option, button or panel field): 84
-- **Not yet** (waiting on AMP 3 data seen on a real panel): 2
+- **Moved** (another command, option, button or panel field): 85
+- **Not yet** (waiting on AMP 3 data seen on a real panel): 1
 - **Dropped** (with the reason): 19
 
 | V3 command | Status | In Portcullis |
@@ -35,7 +35,7 @@ Portcullis folds them into far fewer commands on purpose: settings live in `/set
 | `/server start` | Moved | /server power action:Start, or the Start button on /server status |
 | `/server stop` | Moved | /server power action:Stop, or the Stop button on /server status |
 | `/server restart` | Moved | /server power action:Restart (or Restart with a warning in game chat) |
-| `/server kill` | Not yet | AMP 3.0.0.6 has a kill permission but no API route for it yet. |
+| `/server kill` | Moved | /server power action:Force kill (bot owner only, or someone the owner allowed for that server) |
 | `/server msg` | Moved | /server send as:In-game chat |
 | `/server broadcast` | Moved | /server send as:In-game chat |
 | `/server status` | Same name | /server status |
