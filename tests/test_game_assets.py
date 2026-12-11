@@ -138,3 +138,15 @@ def test_art_link_checker_lists_every_link() -> None:
     links = art_links({"games": [{"template": "a", "art": {"banner": "https://x/b.jpg", "logo": None}},
                                  {"name": "B", "art": {"icon": "https://x/i.jpg"}}, {"template": "c"}]})
     assert links == [("a", "banner", "https://x/b.jpg"), ("B", "icon", "https://x/i.jpg")]
+
+
+def test_art_checker_blames_the_host_for_refusals_and_server_errors_only() -> None:
+    from tools.check_game_art import inconclusive
+
+    # A gone image answers 404/410 or isn't an image at all: that fails the weekly check.
+    assert not inconclusive("HTTP 404") and not inconclusive("HTTP 410")
+    assert not inconclusive("not an image (text/html)") and not inconclusive("ClientConnectorError")
+    # A refused checker or a host having a bad minute says nothing about the image.
+    for reason in ("HTTP 401", "HTTP 403", "HTTP 429", "HTTP 500", "HTTP 503", "HTTP 599"):
+        assert inconclusive(reason), reason
+    assert not inconclusive("HTTP 600") and not inconclusive("HTTP ")
