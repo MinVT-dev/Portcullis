@@ -14,10 +14,15 @@ from datetime import UTC, datetime
 from typing import Any
 
 from portcullis.amp.events import field_of, parse_hub_event, state_from, to_int
+from portcullis.amp.network import read_snapshot
+from portcullis.core.gameinfo import SettingView
+from portcullis.core.gameinfo import game_info as game_info_from
+from portcullis.core.network import NetworkSnapshot
 from portcullis.core.types import (
     Backup,
     BackupTimeline,
     DiskUsage,
+    GameInfo,
     Player,
     PowerAction,
     Schedule,
@@ -27,11 +32,12 @@ from portcullis.core.types import (
     ServerInfo,
     ServerStatus,
     TryLater,
+    Unsupported,
 )
 from portcullis_api import models as m
 from portcullis_api.auth import parse_instant
 from portcullis_api.client import AmpClient
-from portcullis_api.errors import Conflict, MissingCapability, Unreachable
+from portcullis_api.errors import AmpError, Conflict, MissingCapability, NotFound, Unreachable
 from portcullis_api.live import leave_shard, shard_tenant
 from portcullis_api.signalr import HubConnection, HubEvent, Mode
 
@@ -188,6 +194,7 @@ class AmpServerPort:
             tags=tuple(shard.tags or ()),
             installed_version=shard.installed_version or None,
             installed_at=str(shard.installed_at) if shard.installed_at else None,
+            spire_id=str(shard.spire_id) if shard.spire_id else None,
         )
 
     async def get_status(self, server: ServerId) -> ServerStatus:
@@ -217,6 +224,29 @@ class AmpServerPort:
         usage = await self.client.shards.get_shards_disk(server)
         return DiskUsage(size_mb=to_int(usage.size_mb), limit_mb=to_int(usage.limit_mb))
 
+    async def game_info(self, server: ServerId) -> GameInfo:
+        """Version from the running process (else what was installed), map and mods from the settings list."""
+        try:
+            shard, state = await asyncio.gather(self.client.shards.get_shards_by_id(server),
+                                                self.client.shards.get_shards_state(server))
+            version = state.running_version or shard.installed_version or None
+        except MissingCapability:
+            return GameInfo()
+        try:
+            settings = await self.client.shards.get_shards_settings(server)
+        except (MissingCapability, NotFound):  # no settings.read, or an AMP without the route
+            return game_info_from([], version=version)
+        views = [SettingView(field=s.spec.field_name or "", label=s.spec.display_name or "", value=s.value or "",
+                             secret=bool(s.spec.is_secret), hidden=bool(s.spec.hidden),
+                             separator=s.spec.list_value_separator or None, special=s.spec.special or "")
+                 for s in settings]
+        return game_info_from(views, version=version)
+
+    async def network_snapshot(self) -> NetworkSnapshot | None:
+        """The Networking tab as names and states (``amp.network``). None when the account may read none of it."""
+        servers = await self.list_servers()
+        return await read_snapshot(self.client, {str(s.id).lower(): s.spire_id for s in servers if s.spire_id})
+
     async def power(self, server: ServerId, action: PowerAction) -> None:
         calls = {
             PowerAction.START: self.client.shards.post_shards_start,
@@ -226,7 +256,23 @@ class AmpServerPort:
             PowerAction.WAKE: self.client.shards.post_shards_wake,
             PowerAction.UPDATE: self.client.shards.post_shards_update,
         }
+        if action is PowerAction.KILL:
+            await self._kill(server)
+            return
         await calls[action](server)
+
+    async def _kill(self, server: ServerId) -> None:
+        """Force kill. The pinned spec (2026-11-13) has no kill route, so this calls the one AMP 3.0.5's own web
+        app uses (``POST /api/Shards/{id}/kill`` with ``{}``) through the client's transport. Once the spec is
+        re-pinned the generated call replaces this. A 404 or 405 means the panel is older than that."""
+        try:
+            await self.client.shards._t.request("POST", "/api/Shards/{id}/kill", path_params={"id": str(server)},
+                                                body={})
+        except AmpError as exc:
+            # AMP answers a missing route with a bare 404 or 405; a missing server comes with an error code.
+            if exc.status == 405 or (isinstance(exc, NotFound) and not exc.code):
+                raise Unsupported("This AMP version has no force kill. AMP 3.0.5 or newer does.") from exc
+            raise
 
     async def send_console(self, server: ServerId, line: str) -> None:
         # The last check before AMP: a line break would let one command smuggle in a second one. Callers

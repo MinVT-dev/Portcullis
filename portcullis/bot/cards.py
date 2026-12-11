@@ -19,8 +19,9 @@ from portcullis.assets import game_art
 from portcullis.bot.base import MUTED, STATE_COLOURS, card, state_text
 from portcullis.bot.emojis import EMOJI, Emojis
 from portcullis.bot.refresh import minutes
+from portcullis.core.network import NetworkSnapshot, RouteInfo, public_host, redact
 from portcullis.core.relay import escape
-from portcullis.core.types import DiskUsage, Schedule, ServerState, ServerStatus
+from portcullis.core.types import DiskUsage, GameInfo, Schedule, ServerState, ServerStatus
 from portcullis.db.repos import ServerRow
 
 PANEL_URL, SUPPORT_URL = "panel_url", "support_url"  # bot settings: link buttons under live cards
@@ -48,10 +49,40 @@ def bar(used: float, limit: float, width: int = 10) -> str:
     return "▰" * filled + "▱" * (width - filled) + f" {share * 100:.0f}%"
 
 
+def add_info(embed: discord.Embed, info: GameInfo | None) -> None:
+    """Version, map and mods, for the games whose settings name them (``core.gameinfo``)."""
+    if info is None or info.empty:
+        return
+    if info.version:
+        embed.add_field(name="Version", value=escape(info.version))
+    if info.map_name:
+        embed.add_field(name="Map", value=escape(info.map_name))
+    if info.mod_count:
+        names = ", ".join(escape(m) for m in info.mods)
+        more = f" and {info.mod_count - len(info.mods)} more" if info.mod_count > len(info.mods) else ""
+        embed.add_field(name=f"Mods ({info.mod_count})", value=(names + more)[:1000] or "-", inline=False)
+
+
+def add_route(embed: discord.Embed, route: RouteInfo | None) -> None:
+    """How players reach the server. Names and, when the owner allowed it, AMP's *Public host / IP* value.
+    Never a port, never a private address: everything passes ``redact`` as a second line of defence."""
+    if route is None:
+        return
+    if route.via:
+        embed.add_field(name="Reachable via", value=redact(escape(route.via)))
+    host = public_host(route.host)  # checked again here: a card must never carry anything else
+    if host:
+        embed.add_field(name="Public host", value=f"```\n{host}\n```", inline=False)
+    if route.problem:
+        embed.add_field(name="Network problem", value=redact(route.problem)[:1000], inline=False)
+
+
 def status_embed(row: ServerRow, status: ServerStatus, address: str | None = None, *,
                  restart: Schedule | None = None, every: float | None = None, going_down: bool = False,
-                 emojis: Emojis = EMOJI, now: datetime | None = None) -> discord.Embed:
-    """``every``: this is a live card refreshed every so many seconds (it says so in the footer)."""
+                 emojis: Emojis = EMOJI, now: datetime | None = None, info: GameInfo | None = None,
+                 route: RouteInfo | None = None, maintenance: str | None = None) -> discord.Embed:
+    """``every``: this is a live card refreshed every so many seconds (it says so in the footer).
+    ``info``, ``route`` and ``maintenance`` are the optional extra lines (``bot.extras``)."""
     state = status.state
     embed = card(title=row.name, colour=STATE_COLOURS.get(state, MUTED))
     art = game_art(row.template, name=row.amp_name)
@@ -68,6 +99,8 @@ def status_embed(row: ServerRow, status: ServerStatus, address: str | None = Non
         if status.memory_mb is not None:
             limit = f" / {status.memory_limit_mb} MB" if status.memory_limit_mb else " MB"
             embed.add_field(name="Memory", value=f"{status.memory_mb}{limit}")
+    add_info(embed, info)
+    add_route(embed, route)
     if address:
         embed.add_field(name="Connect", value=f"```\n{address}\n```", inline=False)
     if status.players:
@@ -77,6 +110,8 @@ def status_embed(row: ServerRow, status: ServerStatus, address: str | None = Non
         embed.description = f"{emojis['licence']} {LICENCE_TEXT}"
     elif status.message:
         embed.add_field(name="Message", value=escape(status.message)[:1000], inline=False)
+    if maintenance:
+        embed.description = f"{embed.description}\n{maintenance}" if embed.description else maintenance
     if art.thumbnail_url:
         embed.set_thumbnail(url=art.thumbnail_url)
     if every is not None:
@@ -87,8 +122,27 @@ def status_embed(row: ServerRow, status: ServerStatus, address: str | None = Non
     return embed
 
 
+def network_notes(snap: NetworkSnapshot | None, shard_id: str) -> list[str]:
+    """Lines for the diagnostics card: a port conflict, a port nobody listens on, the firewall agent. Yes and no
+    only: no port number and no address ever appears (``core.network``)."""
+    if snap is None:
+        return []
+    notes = []
+    for issue in snap.port_issues:
+        if issue.shard != shard_id.lower():
+            continue
+        if issue.conflict:
+            notes.append("Another server claims one of this server's ports. Fix it in AMP's Networking tab.")
+        if issue.not_listening:
+            notes.append("The server is running but one of its ports isn't being listened on yet.")
+    if snap.firewall_running is not None:
+        notes.append("AMP's firewall agent is running." if snap.firewall_running
+                     else "AMP's firewall agent isn't running, so AMP isn't opening ports for its servers.")
+    return notes
+
+
 def diagnostics_embed(row: ServerRow, status: ServerStatus, disk: DiskUsage | None, *,
-                      emojis: Emojis = EMOJI) -> discord.Embed:
+                      emojis: Emojis = EMOJI, network: list[str] | None = None) -> discord.Embed:
     """Resources and the last error for one server, for the people who look after it."""
     state = status.state
     embed = card(title=f"Diagnostics: {row.name}", colour=STATE_COLOURS.get(state, MUTED))
@@ -115,6 +169,8 @@ def diagnostics_embed(row: ServerRow, status: ServerStatus, disk: DiskUsage | No
     if state is ServerState.AWAITING_LICENCE:
         embed.add_field(name="Licence", value=f"{emojis['licence']} Waiting for someone to accept the game's "
                                               "licence (EULA)", inline=False)
+    if network:
+        embed.add_field(name="Network", value=redact("\n".join(network))[:1000], inline=False)
     if status.last_error:
         embed.add_field(name="Last error", value=f"```\n{status.last_error[:900].replace('```', 'ˋˋˋ')}\n```",
                         inline=False)

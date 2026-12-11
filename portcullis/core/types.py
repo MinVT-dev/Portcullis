@@ -20,7 +20,9 @@ class PowerAction(StrEnum):
     SLEEP = "sleep"
     WAKE = "wake"
     UPDATE = "update"
-    # No KILL: AMP 3.0.0.6 has a power.kill permission node but no kill route (DESIGN.md section 13).
+    # Force kill: ends the process without a clean shutdown. AMP 3.0.5's web app calls
+    # POST /api/Shards/{id}/kill; the pinned 2026-11-13 spec has no such route (see AmpServerPort.power).
+    KILL = "kill"
 
 
 class ServerState(StrEnum):
@@ -50,6 +52,26 @@ class ServerState(StrEnum):
         }[self.value]
 
 
+class Unsupported(Exception):
+    """This AMP build has no such action (its route is missing). The message is written for the person who asked."""
+
+
+@dataclass(frozen=True)
+class GameInfo:
+    """What a server's game says about itself, read from AMP's runtime state and settings and never from
+    a list of games: ``version`` is the running or installed game version, ``map_name`` the current map or
+    world, ``mods`` the entries of a mod list. Any field may be missing for a game that has none."""
+
+    version: str | None = None
+    map_name: str | None = None
+    mods: tuple[str, ...] = ()
+    mod_count: int = 0
+
+    @property
+    def empty(self) -> bool:
+        return self.version is None and self.map_name is None and not self.mod_count
+
+
 class TryLater(Exception):
     """AMP can't do it right now, but may in a while (another job holds the server, or storage is down).
     The message is written for the person who asked."""
@@ -66,6 +88,7 @@ class ServerInfo:
     # reads of the server list means an update finished (bot/updates.py).
     installed_version: str | None = None
     installed_at: str | None = None
+    spire_id: str | None = None  # the machine (spire) the server runs on, for the network features
 
 
 @dataclass(frozen=True)

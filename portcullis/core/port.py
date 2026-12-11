@@ -11,10 +11,12 @@ from collections.abc import AsyncIterator
 from datetime import datetime
 from typing import Protocol, runtime_checkable
 
+from portcullis.core.network import NetworkSnapshot
 from portcullis.core.types import (
     Backup,
     BackupTimeline,
     DiskUsage,
+    GameInfo,
     PowerAction,
     Schedule,
     ScheduleRun,
@@ -32,6 +34,11 @@ class AmpPort(Protocol):
     async def get_status(self, server: ServerId) -> ServerStatus: ...
 
     async def disk_usage(self, server: ServerId) -> DiskUsage: ...
+
+    async def game_info(self, server: ServerId) -> GameInfo:
+        """Version, map and mods, as far as AMP and the game's settings say. Never raises for a missing
+        permission or an unknown game: it returns an empty ``GameInfo``."""
+        ...
 
     async def power(self, server: ServerId, action: PowerAction) -> None: ...
 
@@ -72,6 +79,11 @@ class AmpPort(Protocol):
     async def answer_licence(self, server: ServerId, accept: bool) -> None:
         """Accept or decline the game's licence (EULA) for a server waiting on it. Accepting is recorded
         by AMP in the game's own settings (Minecraft's eula.txt) and audited as the bot's account."""
+        ...
+
+    async def network_snapshot(self) -> NetworkSnapshot | None:
+        """AMP's Networking tab as names and states (no ports, no addresses except spires' public host field).
+        None when the bot's account may not read it."""
         ...
 
     async def preview_expires_at(self) -> datetime | None:

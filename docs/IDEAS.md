@@ -115,7 +115,14 @@ The design budget is about 25 slash commands (DESIGN.md, Appendix B), so most ne
 | More chat patterns | Minecraft, Valheim, Palworld and others. | 🟡 Each needs a real console capture of chat. |
 | Game art | Thumbnails on `/server status`. | ✅ Built |
 | Connect button | The server address, or a Steam `steam://connect/…` link, on status. | ✅ Built as the address on status. Discord buttons can't open `steam://` links, and AMP's port data isn't mapped. |
-| Map, mods and version | Current map, mod list and game version on status. | 🟡 Per game; nothing captured yet. |
+| Map, mods and version | Current map, mod list and game version on status. | ✅ Built (11 Dec 2026) without a game list: it reads the names of AMP's own settings. 🟡 Which games it fits is unverified on a real panel. |
+| Force kill | End a hung server's process. | ✅ Built behind AMP 3.0.5 and the bot owner only (direct control). 🟡 The route is inferred, not seen. |
+| Backup before an update | Make a backup, wait, then update. | ✅ Built, off by default (`/admin safety`). |
+| Maintenance and Acknowledge | Silence a server on purpose, and claim a crash alert. | ✅ Built (`/monitor maintenance`, Acknowledge button). |
+| Shared ban list | One ban for every server of a game. | ✅ Built (`/player moderate scope:…`, `/player bans`). |
+| Networking tab | Route problems as alerts, "Reachable via", the public host, port conflicts. | ✅ Built. Never shows a port or a private address. 🟡 Unverified on a real panel with front spires. |
+| Abort an update | Stop a running game update. | ⚪ Not built: the route is unverified and nobody asked for it. |
+| Discord to game chat bridge | One-way chat from a channel into the game. | ⚪ Not selected for this batch. |
 | Arma Reforger players | Joins and leaves for Reforger. | ⚪ AMP gets no player data from that game. |
 
 ## Suggested next batch

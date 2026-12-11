@@ -11,11 +11,13 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
+from portcullis.core.network import NetworkSnapshot
 from portcullis.core.types import (
     Backup,
     BackupTimeline,
     ConsoleLine,
     DiskUsage,
+    GameInfo,
     Player,
     PlayerJoined,
     PlayerLeft,
@@ -28,6 +30,7 @@ from portcullis.core.types import (
     ServerState,
     ServerStatus,
     StateChanged,
+    Unsupported,
 )
 
 
@@ -63,6 +66,9 @@ class FakeAmpPort:
         self.schedule_calls: list[tuple[str, ServerId, str]] = []
         self.schedule_runs: dict[str, list[ScheduleRun]] = {}
         self.licence_answers: list[tuple[ServerId, bool]] = []
+        self.infos: dict[ServerId, GameInfo] = {}
+        self.network: NetworkSnapshot | None = None
+        self.kill_unsupported = False
         # How a restore behaves: "done" (instant), "running" (stays in progress), "failed" (HEAD never moves),
         # and whether AMP's PreRestore safety copy shows up.
         self.restore_outcome = "done"
@@ -119,9 +125,23 @@ class FakeAmpPort:
         self._get(server)
         return self.disk.get(server, DiskUsage(size_mb=None))
 
+    async def network_snapshot(self) -> NetworkSnapshot | None:
+        return self.network
+
+    async def game_info(self, server: ServerId) -> GameInfo:
+        self._get(server)
+        return self.infos.get(server, GameInfo())
+
     async def power(self, server: ServerId, action: PowerAction) -> None:
         srv = self._get(server)
         self.power_calls.append((server, action))
+        if action is PowerAction.KILL:
+            if self.kill_unsupported:
+                raise Unsupported("This AMP version has no force kill.")
+            for p in list(srv.players):
+                self.leave(server, p.name)
+            self._set_state(server, ServerState.STOPPED)
+            return
         if action in (PowerAction.START, PowerAction.RESTART, PowerAction.WAKE):
             if action is PowerAction.RESTART:
                 self._set_state(server, ServerState.BUSY)

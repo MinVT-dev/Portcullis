@@ -107,6 +107,7 @@ class PortcullisBot(discord.Client):
             self.notifier,
             self.modules.alerts,
             self.modules.monitor,  # after self.live: thresholds read the state it keeps
+            self.modules.community.bans,  # sends the shared ban to a banned name that joins
             PlayerTracker(self.ctx.players),
             LinkVerifier(self.ctx.links, self.ctx.users, on_linked=self.modules.community.on_linked),
         ]
