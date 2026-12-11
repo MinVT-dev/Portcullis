@@ -175,20 +175,22 @@ async def test_backup_with_a_numeric_status_can_still_be_restored(rh: Harness) -
     assert any(getattr(c, "placeholder", "") == "Restore one of these…" for c in i.replies[-1]["view"].children)
 
 
-@pytest.mark.parametrize("who", [operator, admin])
-async def test_restore_needs_manage_server_and_the_backups_power(rh: Harness, who: Any) -> None:
+@pytest.mark.parametrize("who", [operator, admin, admin_operator])
+async def test_restore_is_a_direct_control_for_the_bot_owner(rh: Harness, who: Any) -> None:
+    """Min, 2026-12-11: restoring and deleting backups are direct controls. An operator role, Manage Server or
+    both are not enough: only the bot owner, or someone the owner allowed for this server."""
     done = await restore(rh, who())
-    assert rh.port.backup_calls == [] and "Manage Server permission and the backups power" in done.text
+    assert rh.port.backup_calls == [] and "direct control" in done.text
     assert [e.result for e in await audit(rh, "backup.restore")] == ["denied"]
 
 
 async def test_restore_needs_the_server_name_typed(rh: Harness) -> None:
-    done = await restore(rh, admin_operator(), typed="Creative")
+    done = await restore(rh, owner(), typed="Creative")
     assert rh.port.backup_calls == [] and "nothing was restored" in done.text
 
 
 async def test_restore_reports_success_and_the_safety_copy(rh: Harness) -> None:
-    done = await restore(rh, admin_operator(), typed="survival")
+    done = await restore(rh, owner(), typed="survival")
     assert rh.port.backup_calls == [("restore", SURVIVAL, "b0")] and rh.ctx.offline_expected(SURVIVAL)
     assert "Restoring **Survival** to **Nightly**" in done.text
     assert "is restored to **Nightly**" in done.text and "saved the state from before as **PreRestore**" in done.text
@@ -239,9 +241,9 @@ async def test_restore_refused_by_amp_changes_nothing(rh: Harness) -> None:
 async def test_delete_and_make_check_again_when_confirmed(rh: Harness) -> None:
     row = await rh.ctx.servers.find("Survival")
     assert row is not None
-    i = FakeInteraction(admin())  # Manage Server but no backups power
+    i = FakeInteraction(admin())  # Manage Server, but deleting is a direct control
     await rh.m.server.backups_delete(row, "b0", "Nightly")(i)
-    assert rh.port.backup_calls == [] and "backups power" in i.text
+    assert rh.port.backup_calls == [] and "direct control" in i.text
     i = FakeInteraction(member())
     await rh.m.server.backups_make(row)(i)
     assert rh.port.backup_calls == [] and "operator role" in i.text

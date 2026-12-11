@@ -21,6 +21,7 @@ import discord
 
 from portcullis.bot.base import MUTED, NONE, Ctx, as_id
 from portcullis.bot.cards import PANEL_URL, SUPPORT_URL, link_buttons, next_restart, status_embed
+from portcullis.bot.extras import extras_of
 from portcullis.bot.refresh import EVERY_KEY, Pacer, clamp_every
 from portcullis.bot.server import CONNECT_KEY
 from portcullis.core.guard import PanelUnavailable
@@ -122,7 +123,8 @@ class LiveCards:
         address = await self.ctx.settings.get(CONNECT_KEY, scope=row.shard_id)
         embed = status_embed(row, status, address if isinstance(address, str) else None,
                              restart=await self._restart(row.shard_id), every=self.pacer.every,
-                             going_down=self.ctx.offline_expected(row.shard_id), emojis=self.ctx.emojis)
+                             going_down=self.ctx.offline_expected(row.shard_id), emojis=self.ctx.emojis,
+                             **(await extras_of(self.ctx).for_card(row.shard_id)).kwargs())
         if stale_at is not None:
             mark_stale(embed, stale_at)
         view = link_buttons(await self.ctx.settings.get(PANEL_URL), await self.ctx.settings.get(SUPPORT_URL))

@@ -12,7 +12,15 @@ import pytest
 
 from portcullis.amp.port import AmpServerPort
 from portcullis.core.port import AmpPort
-from portcullis.core.types import ConsoleLine, PlayerJoined, PowerAction, ServerId, ServerState, StateChanged
+from portcullis.core.types import (
+    ConsoleLine,
+    PlayerJoined,
+    PowerAction,
+    ServerId,
+    ServerState,
+    StateChanged,
+    Unsupported,
+)
 from portcullis_api.auth import Credentials
 from portcullis_api.client import AmpClient
 from portcullis_api.errors import AuthFailed
@@ -65,6 +73,13 @@ async def test_power_console_history_backups(port: AmpServerPort, fake: FakeAmp)
     backups = await port.list_backups(SID)
     assert [b.name for b in backups] == ["new", "old"]
     assert backups[0].sticky and backups[1].size_mb == 10
+
+
+async def test_kill_without_a_route_says_the_amp_is_too_old(port: AmpServerPort, fake: FakeAmp) -> None:
+    fake.has_kill = False
+    with pytest.raises(Unsupported, match="AMP 3.0.5"):
+        await port.power(SID, PowerAction.KILL)
+    assert "power:kill" not in fake.calls
 
 
 async def test_events_share_one_connection_and_rejoin(port: AmpServerPort, fake: FakeAmp) -> None:

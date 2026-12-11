@@ -106,3 +106,15 @@ The recorder redacts these, but look through a capture before sending it. If som
 - [ ] `/players` on a busy server shows names, `count` mode hides them from members, `staff` mode hides the server from members.
 - [ ] On Windows: `python -m portcullis secrets migrate` moves both secrets into Credential Manager (look for `portcullis` under Windows Credentials), `.env` no longer holds them, and the bot starts without the plain-text warning.
 - [ ] `secrets rotate DISCORD_TOKEN` with a new token from the portal, restart, then `secrets rollback` with an old one: the bot starts with the new token and refuses the old one with the "Discord refused the bot token" message.
+
+## Direct control, network and shared bans (draft PR, 11 Dec 2026)
+
+- [ ] On AMP 3.0.5 or newer: `/server power` with **Force kill** as the bot owner. A modal asks for the server's name; a wrong name kills nothing; the right name stops the process and the channel sees who did it. On 3.0.0.6 it answers "AMP 3.0.5 or newer".
+- [ ] A moderator with an operator role and Manage Server tries force kill, restore and delete backup: refused with "direct control", and the staff channel hears about it.
+- [ ] `/admin safety` on one server, allow a user: they can kill that server and no other. Try it on a server named or templated like AMP's own instance: no pickers, and a stored grant is ignored.
+- [ ] `/admin safety` back up before updating: **Update the game** makes a backup, waits for it, then updates. Check what status AMP shows while a backup runs (the wait treats running, pending and similar as busy).
+- [ ] A crash alert shows **Acknowledge**; pressing it pauses repeats; the recovery message clears it. `/monitor maintenance` shows on the status card and silences alerts.
+- [ ] Status card lines: Version, Map, Mods for a game that names them; "Reachable via" for a server behind a front spire. Look for a game where the map or mods are wrong or missing and note the template.
+- [ ] `/admin network` show the public host: the card shows only the spire's *Public host / IP*, no port, and nothing at all when that field holds a private address.
+- [ ] Take a tunnel down on purpose: after about two checks a "Players can't reach a server" alert appears with no address or port; bringing it back sends "Back to normal".
+- [ ] `/player moderate scope:every server of this game` with two servers of the same game: the card names both; both get the ban; a third server of another game is untouched; `/player bans` lists the name; a listed name joining gets banned again.

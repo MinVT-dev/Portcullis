@@ -12,6 +12,7 @@ from collections.abc import Awaitable, Callable
 
 from discord import app_commands
 
+from portcullis.bot.ack import AckButton
 from portcullis.bot.admin import AdminModule
 from portcullis.bot.alerting import GROUP_WINDOW, AlertRouter
 from portcullis.bot.alerts import Alerts
@@ -21,11 +22,14 @@ from portcullis.bot.base import Access, Ctx, Module
 from portcullis.bot.board import StatusBoard
 from portcullis.bot.community import CommunityModule, WhitelistDecision
 from portcullis.bot.digest import Digest
+from portcullis.bot.direct import DirectModule
 from portcullis.bot.events import EventCancel, EventGoing, EventModule
 from portcullis.bot.guard import StaffAlerts
 from portcullis.bot.joins import JoinWatch
 from portcullis.bot.livecard import LiveCards
+from portcullis.bot.maintenance import MaintenanceModule
 from portcullis.bot.monitor import Monitor
+from portcullis.bot.netwatch import NetWatch
 from portcullis.bot.notify import NotifyModule
 from portcullis.bot.players import PlayersModule
 from portcullis.bot.polls import PollClose, PollModule, PollVote
@@ -39,7 +43,7 @@ __all__ = ["Access", "Ctx", "Modules", "DYNAMIC_ITEMS"]
 log = logging.getLogger(__name__)
 
 # Buttons that must keep working after a restart (their state is in the custom id).
-DYNAMIC_ITEMS = (WhitelistDecision, PollVote, PollClose, EventGoing, EventCancel)
+DYNAMIC_ITEMS = (WhitelistDecision, PollVote, PollClose, EventGoing, EventCancel, AckButton)
 
 
 class Modules:
@@ -67,19 +71,22 @@ class Modules:
         self.digest = Digest(ctx)
         self.players = PlayersModule(ctx)
         self.safety = SafetyModule(ctx)  # adds to /setup, so it registers after self.setup
+        self.netwatch = NetWatch(ctx, self.router)
+        self.maintenance = MaintenanceModule(ctx, self.router)  # adds to /monitor
+        self.direct = DirectModule(ctx)  # adds to /admin, so it registers after self.admin
         self.audit_feed = AuditLog(ctx)
         self.staff_alerts = StaffAlerts(ctx)
         ctx.audit.listeners += [self.audit_feed, self.staff_alerts]
 
     def all(self) -> list[Module]:
         return [self.server, self.setup, self.community, self.polls, self.notify, self.events, self.schedules,
-                self.rules, self.monitor, self.admin, self.players, self.safety]
+                self.rules, self.monitor, self.admin, self.players, self.safety, self.maintenance, self.direct]
 
     async def tick(self) -> None:
         """Once a minute: event reminders, load and backup alerts, alert rules, the daily summary and milestones."""
         for name, job in (("events", self.events.tick), ("alerts", self.alerts.tick),
                           ("alert rules", self.rules.tick), ("digest", self.digest.tick),
-                          ("monitoring", self.monitor.tick)):
+                          ("monitoring", self.monitor.tick), ("network", self.netwatch.tick)):
             try:
                 await job()
             except Exception as exc:  # one failing job must not stop the others
