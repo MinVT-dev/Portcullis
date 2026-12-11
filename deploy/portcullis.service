@@ -1,0 +1,68 @@
+# Portcullis as a hardened systemd service (Debian, Ubuntu and most other Linux distributions).
+#
+# Install:  sudo cp deploy/portcullis.service /etc/systemd/system/
+#           sudo systemctl daemon-reload && sudo systemctl enable --now portcullis
+# Logs:     journalctl -u portcullis -f      (and data/logs/portcullis.log)
+# Score:    systemd-analyze security portcullis
+#
+# Adjust WorkingDirectory, ExecStart and ReadWritePaths if you installed somewhere else than
+# /opt/portcullis/app. The user is made in docs/HARDENING.md. Secrets come from the files named in .env
+# (AMP_PASSWORD_FILE and DISCORD_TOKEN_FILE), which only that user can read.
+
+[Unit]
+Description=Portcullis (Discord bot for CubeCoders AMP 3)
+Documentation=https://github.com/MinVT-dev/Portcullis/blob/main/docs/HARDENING.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=portcullis
+Group=portcullis
+WorkingDirectory=/opt/portcullis/app
+# The packages were installed from requirements.lock. The folder is read-only to the service, so the
+# start-up installer couldn't write there anyway: --no-auto-install keeps it from trying and just reports.
+ExecStart=/opt/portcullis/app/.venv/bin/python -m portcullis --no-auto-install
+Restart=on-failure
+RestartSec=15
+# A clean stop (Ctrl+C equivalent) gets time to grey the live cards and close the sessions.
+TimeoutStopSec=30
+KillSignal=SIGINT
+
+# Files the service creates are owner-only.
+UMask=0077
+
+# ---- sandbox -----------------------------------------------------------------------------------------
+# No setuid, no new capabilities, none to start with.
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictSUIDSGID=true
+# The file system is read-only to the service, except the data folder (database, state, logs).
+ProtectSystem=strict
+ReadWritePaths=/opt/portcullis/app/data
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+# The kernel and other users' processes are out of reach.
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProcSubset=pid
+ProtectProc=invisible
+# Only the network families it uses (Discord, AMP, the optional metrics port on loopback).
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+RestrictRealtime=true
+LockPersonality=true
+SystemCallArchitectures=native
+# Optional, stricter: allow only the system calls ordinary services need. Try it, run
+# `journalctl -u portcullis` for "Operation not permitted", and loosen if a package needs more.
+#SystemCallFilter=@system-service
+#SystemCallFilter=~@privileged @resources
+
+[Install]
+WantedBy=multi-user.target

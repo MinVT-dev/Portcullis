@@ -181,9 +181,10 @@ The [setup guide](docs/SETUP.md) walks through every step, with Windows commands
 git clone https://github.com/MinVT-dev/Portcullis.git
 cd Portcullis
 python3 -m venv .venv
-.venv/bin/python -m pip install -e ".[dev]"
+.venv/bin/python -m pip install --require-hashes --no-deps --only-binary=:all: -r requirements.lock
+.venv/bin/python -m pip install --no-deps --no-build-isolation -e .
 cp .env.example .env            # then fill it in, see below
-.venv/bin/python -m pytest -q   # optional: every test runs against a fake AMP
+.venv/bin/python -m portcullis --check   # dry run: settings, logins, host checks
 .venv/bin/python -m portcullis
 ```
 
@@ -313,6 +314,8 @@ It covers:
 | [Branding](docs/branding/README.md) | The logo, icon, banners, palette and type |
 | [Beta checklist](docs/BETA_CHECKLIST.md) | What to check on a real panel before a release |
 | [Security policy](SECURITY.md) | How to report a vulnerability privately, and what to include |
+| [Hardening](docs/HARDENING.md) | A small AMP role, a low-rights user, file permissions, the lock file, `/admin security` and `/admin lockdown` |
+| [If you think it was hacked](docs/INCIDENT.md) | What to do first, and which secrets to rotate |
 | [Security checks](docs/SECURITY_CHECKS.md) | The weekly dependency, secret and code scans, and what to do when one fails |
 
 ## Development
@@ -326,7 +329,8 @@ It covers:
 CI runs:
 - ruff;
 - the tests on Python 3.11 and 3.13;
-- `pip-audit`;
+- `pip-audit`, on the installed packages and on `requirements.lock`;
+- a hash-locked install of `requirements.lock` on Linux and Windows;
 - a separate job that builds and tests `portcullis-api` on its own.
 
 [Security checks](docs/SECURITY_CHECKS.md) run on every pull request and every Monday: a dependency audit, a secret scan of the whole history, CodeQL and a workflow lint. Dependabot proposes updates weekly.
