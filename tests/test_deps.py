@@ -31,10 +31,29 @@ dev = ["pytest>=8"]
 """
 
 
+HASH = "--hash=sha256:" + "ab" * 32
+LOCK = f"""\
+# a lock written by tools/lock.py
+tzdata==2026.1 \\
+    {HASH}
+keyring==25.7.0 ; sys_platform != 'nowhere' \\
+    {HASH} \\
+    --hash=sha256:{"cd" * 32}
+    # via portcullis (pyproject.toml)
+pynacl==1.6.2 \\
+    {HASH}
+davey==0.2.0 \\
+    {HASH}
+pywin32-ctypes==0.2.3 ; sys_platform == 'nowhere' \\
+    {HASH}
+"""
+
+
 @pytest.fixture
 def pyproject(tmp_path: Path) -> Path:
     path = tmp_path / "pyproject.toml"
     path.write_text(PYPROJECT, encoding="utf-8")
+    (tmp_path / deps.LOCK_NAME).write_text(LOCK, encoding="utf-8")
     return path
 
 
@@ -61,10 +80,11 @@ class Pip:
         if self.error:
             raise self.error
         if self.code == 0:
-            for item in cmd[cmd.index("--no-input") + 1:]:
-                name = item.split(">")[0].lower()
+            lock = Path(cmd[cmd.index("-r") + 1])
+            for entry in deps.parse_lock(lock.read_text(encoding="utf-8")):
+                name = entry.name.lower()
                 if self.only is None or name in self.only:
-                    self.installed[name] = "9999"
+                    self.installed[name] = entry.version  # what the lock pins
         return subprocess.CompletedProcess(cmd, self.code, "", "ERROR: no network" if self.code else "")
 
 
@@ -74,7 +94,7 @@ def test_reads_required_and_optional_from_pyproject_only(pyproject: Path) -> Non
 
 
 def test_nothing_missing_means_no_pip(monkeypatch: pytest.MonkeyPatch, pyproject: Path) -> None:
-    fake_versions(monkeypatch, {"tzdata": "2026.1", "keyring": "25.1", "pynacl": "1.6", "davey": "0.2"})
+    fake_versions(monkeypatch, {"tzdata": "2026.1", "keyring": "25.7.0", "pynacl": "1.6.2", "davey": "0.2.0"})
     pip = Pip(monkeypatch, {})
     report = deps.ensure(runner=pip, path=pyproject, venv=True)
     assert report.clean and not pip.calls and report.lines() == []
@@ -85,10 +105,13 @@ def test_installs_missing_packages_in_a_venv_and_verifies(monkeypatch: pytest.Mo
     fake_versions(monkeypatch, have)
     pip = Pip(monkeypatch, have)
     report = deps.ensure(runner=pip, path=pyproject, venv=True)
-    assert len(pip.calls) == 2  # required first, then the optional ones: one pass, no loop
-    assert pip.calls[0][1:5] == ["-m", "pip", "install", "--disable-pip-version-check"]
-    assert pip.calls[0][0] == deps.sys.executable and pip.calls[0][-1] == "tzdata>=2024.1"
-    assert pip.calls[1][-2:] == ["PyNaCl>=1.5", "davey>=0.1"]
+    assert len(pip.calls) == 1  # the whole lock in one pass, no loop
+    cmd = pip.calls[0]
+    assert cmd[0] == deps.sys.executable and cmd[1:5] == ["-m", "pip", "install", "--disable-pip-version-check"]
+    # Hashes required, no dependency resolution, wheels only (no build scripts run), and only the lock file.
+    assert {"--require-hashes", "--no-deps", "--only-binary=:all:"} <= set(cmd)
+    assert cmd[-2:] == ["-r", str(pyproject.with_name(deps.LOCK_NAME))]
+    assert not any(a.startswith(("tzdata", "PyNaCl", "davey")) for a in cmd)  # never a name taken from pyproject
     assert report.installed == ["tzdata>=2024.1", "PyNaCl>=1.5", "davey>=0.1"] and not report.failed
     assert not report.fatal
     assert report.lines() == ["Installed missing packages: tzdata>=2024.1, PyNaCl>=1.5, davey>=0.1."]
@@ -111,7 +134,8 @@ def test_outside_a_venv_nothing_is_installed_and_the_command_is_printed(
     report = deps.ensure(runner=pip, path=pyproject, venv=False)
     assert not pip.calls and report.fatal
     text = " ".join(report.lines())
-    assert "not a virtual environment" in text and "-m pip install" in text and "tzdata>=2024.1" in text
+    assert "not a virtual environment" in text and "-m pip install --require-hashes" in text
+    assert deps.LOCK_NAME in text
 
 
 def test_opt_out_and_check_mode_report_without_installing(monkeypatch: pytest.MonkeyPatch, pyproject: Path) -> None:
@@ -169,6 +193,48 @@ def test_startup_check_lets_the_start_continue_with_only_optional_packages_missi
     err = io.StringIO()
     report = deps.startup_check(["--no-auto-install"], runner=Pip(monkeypatch, {}), path=pyproject, venv=True, out=err)
     assert report.missing_optional and "Optional packages are missing" in err.getvalue()
+
+
+def test_without_a_lock_file_nothing_is_installed(monkeypatch: pytest.MonkeyPatch, pyproject: Path) -> None:
+    pyproject.with_name(deps.LOCK_NAME).unlink()
+    fake_versions(monkeypatch, {"keyring": "25.1"})
+    pip = Pip(monkeypatch, {})
+    report = deps.ensure(runner=pip, path=pyproject, venv=True)
+    assert not pip.calls and report.fatal
+    assert "requirements.lock is missing" in report.note and "-m pip install" in report.command
+
+
+def test_a_lock_with_an_unhashed_pin_is_refused(monkeypatch: pytest.MonkeyPatch, pyproject: Path) -> None:
+    pyproject.with_name(deps.LOCK_NAME).write_text("tzdata==2026.1\n", encoding="utf-8")
+    fake_versions(monkeypatch, {"keyring": "25.1"})
+    pip = Pip(monkeypatch, {})
+    report = deps.ensure(runner=pip, path=pyproject, venv=True)
+    assert not pip.calls and "tzdata==2026.1 has no hash" in report.note
+
+
+def test_parse_lock_reads_pins_markers_and_hash_counts() -> None:
+    entries = {e.name: e for e in deps.parse_lock(LOCK)}
+    assert entries["tzdata"].version == "2026.1" and entries["tzdata"].marker == "" and entries["tzdata"].hashes == 1
+    assert entries["keyring"].marker == "sys_platform != 'nowhere'" and entries["keyring"].hashes == 2
+    assert deps.lock_problems(list(entries.values())) == []
+    assert deps.lock_problems([]) and deps.lock_problems(deps.parse_lock("a==1\n")) == ["a==1 has no hash"]
+
+
+def test_drift_lists_installed_versions_that_differ_from_the_lock(
+        monkeypatch: pytest.MonkeyPatch, pyproject: Path) -> None:
+    lock = pyproject.with_name(deps.LOCK_NAME)
+    fake_versions(monkeypatch, {"tzdata": "2026.1", "keyring": "25.6.0", "pynacl": "1.6.2"})  # davey: missing
+    assert deps.lock_drift(lock) == ["keyring 25.6.0 (lock has 25.7.0)"]  # a missing package is not drift
+    # pywin32-ctypes is for another platform, so its absence is not reported either.
+    report = deps.ensure(install=False, runner=Pip(monkeypatch, {}), path=pyproject, venv=True)
+    assert report.drift == ["keyring 25.6.0 (lock has 25.7.0)"]
+    assert "differ from requirements.lock: keyring 25.6.0" in " ".join(report.lines())
+
+
+def test_the_projects_own_lock_is_complete_and_hashed() -> None:
+    from tools.lock import check_lock
+
+    assert check_lock() == 0
 
 
 def test_the_projects_own_pyproject_lists_tzdata_and_the_voice_extra() -> None:
