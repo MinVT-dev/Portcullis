@@ -517,7 +517,8 @@ async def test_server_and_bot_options(h: Harness) -> None:
     assert await h.ctx.settings.get(CONNECT_KEY, scope=SURVIVAL) == "1.2.3.4:2302"
     assert await h.ctx.settings.get(START_KEY, scope=SURVIVAL) is True
     assert await h.ctx.settings.get(CPU_KEY, scope=SURVIVAL) == 90
-    assert "{name}" in (await setup.save_mod_commands(i, row, {"kick": "kick", "ban": "", "unban": ""}) or "")
+    assert "{name}" in (await setup.save_mod_commands(FakeInteraction(owner()), row,
+                                                      {"kick": "kick", "ban": "", "unban": ""}) or "")
     embed = await setup.server_embed(row)
     assert any(f.name == "Members can start it" and f.value == "Yes" for f in embed.fields)
 

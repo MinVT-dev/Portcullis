@@ -7,3 +7,8 @@ paths-ignore:
   - packages/portcullis-api/src/portcullis_api/models.py
   - packages/portcullis-api/src/portcullis_api/api
   - packages/portcullis-api/src/portcullis_api/spec
+
+# Tests are not shipped and not run on the host that holds the bot's secrets. They log made-up tokens on
+# purpose to prove the log masking works, which CodeQL's py/clear-text-logging-sensitive-data reports
+# (tests/test_ops.py) and turned every weekly run red. Real code under portcullis/ is still scanned.
+  - tests

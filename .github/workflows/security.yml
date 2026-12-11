@@ -56,6 +56,19 @@ jobs:
             if [ -s audit.md ]; then cat audit.md; else echo "No known vulnerabilities."; fi
           } >> "$GITHUB_STEP_SUMMARY"
           exit $status
+      # What the bot actually installs is requirements.lock, not what a fresh resolve would pick today.
+      - name: Audit requirements.lock
+        if: matrix.project == '.'
+        run: |
+          set +e
+          /tmp/audit-env/bin/pip-audit --disable-pip --require-hashes --desc on --format markdown \
+            --output lock-audit.md -r requirements.lock
+          status=$?
+          {
+            echo "## pip-audit: \`requirements.lock\`"
+            if [ -s lock-audit.md ]; then cat lock-audit.md; echo; echo "Fix: run \`python tools/lock.py\` and review the diff."; else echo "No known vulnerabilities."; fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit $status
 
   secret-scan:
     runs-on: ubuntu-latest

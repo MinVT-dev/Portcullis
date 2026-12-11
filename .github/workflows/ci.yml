@@ -31,6 +31,35 @@ jobs:
       - name: Dependency audit
         run: pip-audit --skip-editable
 
+  # What users install: only requirements.lock, hashes required, wheels only. This fails when a pin has no
+  # wheel for a platform the bot supports, or when the lock and pyproject.toml disagree.
+  locked-install:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, python: "3.11"}
+          - {os: ubuntu-latest, python: "3.13"}
+          - {os: windows-latest, python: "3.13"}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install from the lock, then the project itself without resolving anything
+        shell: bash
+        run: |
+          python -m venv .venv-lock
+          if [ -d .venv-lock/Scripts ]; then PY=.venv-lock/Scripts/python; else PY=.venv-lock/bin/python; fi
+          $PY -m pip install --require-hashes --no-deps --only-binary=:all: -r requirements.lock
+          $PY -m pip install --no-deps --no-build-isolation -e .
+          $PY tools/lock.py --check
+          $PY -m portcullis --version
+          $PY -c "import discord, aiohttp, aiosqlite, pydantic, keyring, tzdata, portcullis, portcullis_api"
+
   # Stopping with Ctrl+C behaves differently on Windows (no loop signal handlers, the proactor loop),
   # and Windows is where most people run the bot, so the shutdown tests run there too.
   shutdown-windows:

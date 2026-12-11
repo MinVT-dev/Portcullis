@@ -14,7 +14,7 @@ from portcullis.bot.server import QUICK_KEY, console_block
 from portcullis.core.types import ServerId, ServerState, StateChanged
 from tests.fakes.amp import FakeAmpError
 from tests.fakes.discord import FakeInteraction
-from tests.test_bot import CREATIVE, SECRET, SURVIVAL, Harness, admin, db, h, member, operator  # noqa: F401
+from tests.test_bot import CREATIVE, SECRET, SURVIVAL, Harness, admin, db, h, member, operator, owner  # noqa: F401
 
 NOW = datetime.now(UTC)
 
@@ -67,11 +67,11 @@ async def test_quick_commands_setup_and_buttons(h: Harness) -> None:
     row = await h.ctx.servers.get(SURVIVAL)
     assert row is not None
     setup = h.m.setup
-    assert "label and a command" in (await setup.save_quick(FakeInteraction(admin()), row, "just text") or "")
-    assert "one line" in (await setup.save_quick(FakeInteraction(admin()), row, "Bad = a\x07b") or "")
+    assert "label and a command" in (await setup.save_quick(FakeInteraction(owner()), row, "just text") or "")
+    assert "one line" in (await setup.save_quick(FakeInteraction(owner()), row, "Bad = a\x07b") or "")
     six = "\n".join(f"C{n} = cmd {n}" for n in range(6))
-    assert "Up to 5" in (await setup.save_quick(FakeInteraction(admin()), row, six) or "")
-    assert await setup.save_quick(FakeInteraction(admin()), row, "Save world = save\n\nAnnounce = say hi") is None
+    assert "Up to 5" in (await setup.save_quick(FakeInteraction(owner()), row, six) or "")
+    assert await setup.save_quick(FakeInteraction(owner()), row, "Save world = save\n\nAnnounce = say hi") is None
     assert await h.ctx.settings.get(QUICK_KEY, scope=SURVIVAL) == [
         {"label": "Save world", "command": "save"}, {"label": "Announce", "command": "say hi"}]
     embed = await setup.server_embed(row)
@@ -92,7 +92,7 @@ async def test_quick_commands_setup_and_buttons(h: Harness) -> None:
     await view.children[4].callback(press)
     assert h.port.sent == [(SURVIVAL, "save")] and "operator role" in press.text
 
-    assert await setup.save_quick(FakeInteraction(admin()), row, "") is None  # clearing removes them
+    assert await setup.save_quick(FakeInteraction(owner()), row, "") is None  # clearing removes them
     assert await h.ctx.settings.get(QUICK_KEY, scope=SURVIVAL) is None
 
 

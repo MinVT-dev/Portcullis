@@ -1,43 +1,14 @@
 # Dependabot version updates. Security updates are a separate repository setting
 # (see docs/SECURITY_CHECKS.md, "Settings to switch on").
+#
+# Python packages are NOT listed on purpose. What gets installed is decided by requirements.lock (exact
+# versions with hashes, written by tools/lock.py from releases at least 7 days old). Dependabot cannot
+# rewrite that file, and bumping the version ranges in pyproject.toml would change nothing that is
+# installed while sending a pull request (and an email) for every package. The weekly pip-audit on
+# the lock (security.yml) says when a locked version has a known vulnerability; then run
+# `python tools/lock.py` and review the diff.
 version: 2
 updates:
-  - package-ecosystem: pip
-    directory: "/"
-    schedule:
-      interval: weekly
-      day: monday
-    open-pull-requests-limit: 5
-    # Wait a week after a release before proposing it, so a hijacked release is usually pulled first.
-    cooldown:
-      default-days: 7
-    groups:
-      python-minor-and-patch:
-        update-types: [minor, patch]
-    ignore:
-      # Pinned on purpose: a new version changes the generated client and breaks `generate_client --check`.
-      # Bump these by hand together with a regenerated client.
-      - dependency-name: datamodel-code-generator
-      - dependency-name: black
-      - dependency-name: isort
-
-  - package-ecosystem: pip
-    directory: "/packages/portcullis-api"
-    schedule:
-      interval: weekly
-      day: monday
-    open-pull-requests-limit: 5
-    # Wait a week after a release before proposing it, so a hijacked release is usually pulled first.
-    cooldown:
-      default-days: 7
-    groups:
-      python-minor-and-patch:
-        update-types: [minor, patch]
-    ignore:
-      - dependency-name: datamodel-code-generator
-      - dependency-name: black
-      - dependency-name: isort
-
   - package-ecosystem: github-actions
     directory: "/"
     schedule:

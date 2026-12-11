@@ -6,11 +6,12 @@ How the repository checks itself for vulnerable dependencies, leaked secrets and
 
 | Check | Tool | Runs on | Looks for |
 |---|---|---|---|
-| Dependency audit | `pip-audit` | Every push and pull request (`ci.yml`), plus Mondays (`security.yml`) | Installed packages with a published vulnerability |
+| Dependency audit | `pip-audit` | Every push and pull request (`ci.yml`), plus Mondays (`security.yml`) | Installed packages, and every pin in `requirements.lock`, with a published vulnerability |
+| Locked install | `ci.yml` job `locked-install` | Every push and pull request | That `requirements.lock` still installs with hashes on Linux and Windows, and matches `pyproject.toml` |
 | Secret scan | gitleaks | Pushes to `main`, pull requests, Mondays | Tokens, passwords and keys anywhere in the git history |
 | Code scan | CodeQL | Pushes to `main`, pull requests, Mondays | Injection, unsafe file paths and similar bugs in the Python code and in the workflow files |
 | Workflow lint | zizmor | Pushes to `main`, pull requests, Mondays | Unpinned actions, leaked credentials and template injection in `.github/workflows` |
-| Dependency updates | Dependabot | Mondays | Newer Python packages and GitHub Actions, opened as pull requests |
+| Dependency updates | Dependabot | Mondays | Newer GitHub Actions, opened as pull requests. Python packages are updated by regenerating `requirements.lock` (see [Hardening](HARDENING.md#the-lock-file)), so Dependabot doesn't open pip pull requests |
 
 The Monday runs matter even when nobody changes the code, because new vulnerabilities are published against old versions.
 
@@ -31,10 +32,10 @@ Open the run from the **Actions** tab. Each job writes a short report on the run
 The summary lists each package, the installed version, the advisory id (`GHSA-...` or `PYSEC-...`) and the first fixed version.
 
 1. Open the advisory and check whether Portcullis uses the affected feature. Many advisories are about a feature we never call.
-2. Raise the lower bound in `pyproject.toml` (and in `packages/portcullis-api/pyproject.toml` if the package is listed there too), for example `"aiohttp>=<fixed version>,<4"`.
+2. Raise the lower bound in `pyproject.toml` (and in `packages/portcullis-api/pyproject.toml` if the package is listed there too), for example `"aiohttp>=<fixed version>,<4"`, then run `python tools/lock.py` and commit the new `requirements.lock`.
 3. If no fixed version exists yet and we are not affected, add `--ignore-vuln <id>` to the `pip-audit` lines in both workflows, with a comment saying why and when to look again.
 
-A Dependabot pull request for the same package usually follows. It waits seven days after a release on purpose, so a hijacked release is usually pulled before we see it.
+`tools/lock.py` only picks releases that are at least seven days old, so a hijacked release is usually pulled from PyPI before the lock ever sees it. Use `--days 0` only for a security fix you have read.
 
 ### Secret scan fails
 

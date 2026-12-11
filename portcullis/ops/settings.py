@@ -18,6 +18,7 @@ from importlib import metadata
 from pathlib import Path
 
 from portcullis.config import ConfigError, Settings, load, parse_env_file
+from portcullis.ops.hardening import MODES
 
 OFF_WORDS = {"0", "off", "false", "no", "disabled", "none"}
 ON_WORDS = {"1", "on", "true", "yes", "enabled"}
@@ -34,6 +35,7 @@ KNOWN = {
     "PORTCULLIS_LOG_KEEP", "PORTCULLIS_BANNER", "PORTCULLIS_STATE_FILE", "PORTCULLIS_PANEL_RETRIES",
     "PORTCULLIS_PANEL_TRIP_AFTER", "PORTCULLIS_METRICS", "PORTCULLIS_METRICS_HOST", "PORTCULLIS_METRICS_PORT",
     "PORTCULLIS_METRICS_TOKEN", "PORTCULLIS_UPDATE_CHECK", "PORTCULLIS_UPDATE_REPO", "PORTCULLIS_AUTO_INSTALL",
+    "PORTCULLIS_FULL_GRANTS", "PORTCULLIS_RUN_AS_ADMIN", "PORTCULLIS_PLAINTEXT_SECRETS", "PORTCULLIS_KEYRING",
 }
 
 
@@ -61,6 +63,8 @@ class OpsSettings:
     metrics_token: str | None = field(default=None, repr=False)
     update_check: str = "off"
     update_repo: str = DEFAULT_UPDATE_REPO
+    full_grants: str = "warn"  # the AMP account holds ">" (everything): warn, refuse or allow
+    run_as_admin: str = "warn"  # the bot runs as root or Administrator: warn, refuse or allow
 
     def secrets(self) -> list[str]:
         return [self.metrics_token] if self.metrics_token else []
@@ -157,6 +161,8 @@ def load_ops(merged: Mapping[str, str], database: Path, problems: list[str]) -> 
         metrics_token=token,
         update_check=choice("PORTCULLIS_UPDATE_CHECK", "off", UPDATE_MODES),
         update_repo=repo,
+        full_grants=choice("PORTCULLIS_FULL_GRANTS", "warn", MODES),
+        run_as_admin=choice("PORTCULLIS_RUN_AS_ADMIN", "warn", MODES),
     )
 
 

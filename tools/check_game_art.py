@@ -28,6 +28,18 @@ HEADERS = {"Range": "bytes=0-0",
 # The host refused this checker (often by its address, as on a CI runner). That says nothing about
 # whether Discord can load the image, so these are reported but don't fail the check.
 BLOCKED = (401, 403, 429)
+# A server error (500-599) is the host having a bad minute, not the image being gone: a removed image
+# answers 404 or 410. Steam's CDN and Valve's wiki each answered 503 to the weekly run on one link, a
+# different one every week, and each time the link worked again hours later. These are reported too.
+SERVER_ERRORS = range(500, 600)
+
+
+def inconclusive(reason: str) -> bool:
+    """True when ``reason`` says the host refused or failed the check, not that the image is missing."""
+    if not reason.startswith("HTTP "):
+        return False
+    code = reason[5:]
+    return code.isdigit() and (int(code) in BLOCKED or int(code) in SERVER_ERRORS)
 
 
 def art_links(manifest: dict) -> list[tuple[str, str, str]]:
@@ -40,7 +52,8 @@ def art_links(manifest: dict) -> list[tuple[str, str, str]]:
 async def check(links: list[tuple[str, str, str]], *, concurrency: int = 16, timeout: float = 30.0,
                 attempts: int = 3) -> list[dict[str, object]]:
     """Fetch the first byte of each link. Returns the ones that didn't answer with an image, each with
-    the reason and ``blocked`` set when the host refused the checker rather than lacking the image."""
+    the reason and ``blocked`` set when the host refused or failed the checker rather than lacking the
+    image (see ``inconclusive``)."""
     gate = asyncio.Semaphore(concurrency)
     dead: list[dict[str, object]] = []
 
@@ -58,9 +71,9 @@ async def check(links: list[tuple[str, str, str]], *, concurrency: int = 16, tim
                             break  # a retry won't change the answer
                 except (aiohttp.ClientError, TimeoutError) as exc:
                     reason = type(exc).__name__
-                await asyncio.sleep(2 * (attempt + 1))
+                await asyncio.sleep(5 * (attempt + 1))
             dead.append({"template": template, "slot": slot, "url": url, "reason": reason,
-                         "blocked": reason in {f"HTTP {code}" for code in BLOCKED}})
+                         "blocked": inconclusive(reason)})
 
         await asyncio.gather(*(one(*link) for link in links))
     return sorted(dead, key=lambda d: (str(d["template"]), str(d["slot"])))
@@ -80,7 +93,7 @@ def main(argv: list[str] | None = None) -> int:
         for d in failed:
             print(f"{'BLOCKED' if d['blocked'] else 'DEAD'} {d['template']} {d['slot']}: {d['reason']}  {d['url']}")
         print(f"{len(links) - len(failed)} of {len(links)} art links are alive; {len(dead)} dead; "
-              f"{len(failed) - len(dead)} could not be checked (the host refused this checker).")
+              f"{len(failed) - len(dead)} could not be checked (the host refused this checker or had a server error).")
     return 1 if dead else 0
 
 

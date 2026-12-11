@@ -261,9 +261,9 @@ async def test_setup_server_panel(h: Harness) -> None:
     row = await h.ctx.servers.get(SURVIVAL)
     assert row is not None and row.console_channel == 81 and "Relaying console" in pick.edits[-1]["content"]
 
-    problem = await h.m.setup.save_commands(FakeInteraction(admin()), panel.row, {WL_ADD: "whitelist add"})
+    problem = await h.m.setup.save_commands(FakeInteraction(owner()), panel.row, {WL_ADD: "whitelist add"})
     assert problem is not None and "{name}" in problem
-    assert await h.m.setup.save_commands(FakeInteraction(admin()), panel.row,
+    assert await h.m.setup.save_commands(FakeInteraction(owner()), panel.row,
                                          {WL_ADD: "whitelist add {name}", WL_REMOVE: "", SAY_KEY: "say {message}"}) \
         is None
     assert await h.ctx.settings.get(WL_ADD, scope=SURVIVAL) == "whitelist add {name}"
@@ -514,7 +514,7 @@ async def test_admin_export_import_roundtrip(h: Harness) -> None:
     await h.ctx.servers.update(SURVIVAL, console_channel=None, display_name=None)
     await h.ctx.settings.delete(WL_ADD, scope=SURVIVAL)
     data["servers"]["f" * 32] = {"hidden": True}
-    updated, written, problems = await h.m.admin.import_data(json.loads(json.dumps(data)), by=40)
+    updated, written, problems = await h.m.admin.import_data(json.loads(json.dumps(data)), by=40, owner=True)
     row = await h.ctx.servers.get(SURVIVAL)
     assert row is not None and (row.console_channel, row.display_name) == (5, "SV")
     assert await h.ctx.settings.get(WL_ADD, scope=SURVIVAL) == "whitelist add {name}"
@@ -604,7 +604,7 @@ def test_command_tree() -> None:
         "player": ["bans", "id", "lookup", "moderate", "top", "watch", "watchlist"], "user": [], "Portcullis user": [],
         "poll": ["create", "list"], "notify": [], "event": ["create", "list"], "help": [], "health": [],
         "audit": [],
-        "admin": ["bot", "diagnostics", "export", "import"],
+        "admin": ["bot", "diagnostics", "export", "import", "lockdown", "security"],
     }
     groups = {c.name: c for c in tree.get_commands()}
     for admin_only in ("setup", "admin", "audit"):

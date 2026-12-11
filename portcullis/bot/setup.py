@@ -22,6 +22,7 @@ from portcullis.bot.base import (
     COUNT_CHANNEL,
     GROUPS,
     MOD_CHANNEL,
+    OWNER_ONLY_TEXT,
     ROLE_GRANTS,
     SERVER_OPERATORS,
     SUMMARY_CHANNEL,
@@ -234,6 +235,14 @@ class SetupModule(Module):
             return
         await reply(interaction, embed=await self.server_embed(row), view=ServerPanel(self, row))
 
+    async def owner_only(self, interaction: discord.Interaction, row: ServerRow, node: str) -> bool:
+        """True for the bot's owners. Anyone else is refused and the attempt is audited: console commands and
+        console rules decide what reaches a game's console, so Manage Server alone isn't enough."""
+        if self.ctx.access.is_owner(interaction.user):
+            return True
+        await self.ctx.audit.record(node, actor_id=interaction.user.id, shard_id=row.shard_id, result="denied")
+        return False
+
     async def save_names(self, interaction: discord.Interaction, row: ServerRow, display: str, prefix: str,
                          hidden: str, donator_only: str = "") -> ServerRow:
         hidden_flag = hidden.strip().lower() in ("yes", "y", "true", "1")
@@ -250,6 +259,8 @@ class SetupModule(Module):
     async def save_commands(self, interaction: discord.Interaction, row: ServerRow,
                             values: dict[str, str]) -> str | None:
         """Store console command templates. Returns a problem to show, or None."""
+        if not await self.owner_only(interaction, row, "setup.server.commands"):
+            return OWNER_ONLY_TEXT
         for key, value in values.items():
             value = value.strip()
             if value and not valid_template(value):
@@ -267,6 +278,8 @@ class SetupModule(Module):
 
     async def save_quick(self, interaction: discord.Interaction, row: ServerRow, text: str) -> str | None:
         """Store quick commands from ``Label = command`` lines. Returns a problem to show, or None."""
+        if not await self.owner_only(interaction, row, "setup.server.quick"):
+            return OWNER_ONLY_TEXT
         items = []
         for number, raw in enumerate(text.splitlines(), start=1):
             if not raw.strip():
@@ -292,6 +305,8 @@ class SetupModule(Module):
 
     async def save_mod_commands(self, interaction: discord.Interaction, row: ServerRow,
                                 values: dict[str, str]) -> str | None:
+        if not await self.owner_only(interaction, row, "setup.server.moderation"):
+            return OWNER_ONLY_TEXT
         for key, value in values.items():
             value = value.strip()
             if value and not valid_template(value):
@@ -329,6 +344,8 @@ class SetupModule(Module):
     async def save_console_rules(self, interaction: discord.Interaction, row: ServerRow, hide_text: str,
                                  deny_text: str) -> str | None:
         """Store hide rules and blocked command words. Returns a problem to show, or None."""
+        if not await self.owner_only(interaction, row, "setup.server.console_rules"):
+            return OWNER_ONLY_TEXT
         rules, problem = parse_hide_rules(hide_text)
         if problem:
             return problem
@@ -776,13 +793,19 @@ class ServerPanel(AdminView):
         donator_only = bool(await self.module.ctx.settings.get(DONATOR_ONLY, scope=self.row.shard_id))
         await interaction.response.send_modal(NamesModal(self, donator_only))
 
-    @discord.ui.button(label="Game commands", style=discord.ButtonStyle.primary, row=3)
+    @discord.ui.button(label="Game commands (owners)", style=discord.ButtonStyle.primary, row=3)
     async def commands(self, interaction: discord.Interaction, button: discord.ui.Button[ServerPanel]) -> None:
+        if not await self.module.owner_only(interaction, self.row, "setup.server.commands"):
+            await reply(interaction, OWNER_ONLY_TEXT)
+            return
         values = await self.module.ctx.settings.all(scope=self.row.shard_id)
         await interaction.response.send_modal(CommandsModal(self, values))
 
-    @discord.ui.button(label="Quick commands", style=discord.ButtonStyle.primary, row=3)
+    @discord.ui.button(label="Quick commands (owners)", style=discord.ButtonStyle.primary, row=3)
     async def quick(self, interaction: discord.Interaction, button: discord.ui.Button[ServerPanel]) -> None:
+        if not await self.module.owner_only(interaction, self.row, "setup.server.quick"):
+            await reply(interaction, OWNER_ONLY_TEXT)
+            return
         current = quick_commands(await self.module.ctx.settings.get(QUICK_KEY, scope=self.row.shard_id))
         await interaction.response.send_modal(QuickModal(self, current))
 
@@ -792,8 +815,11 @@ class ServerPanel(AdminView):
             await self.module.set_relay(interaction, self.row, kind, None)
         await self.refresh(interaction, "Stopped every relay for this server.")
 
-    @discord.ui.button(label="Moderation commands", style=discord.ButtonStyle.primary, row=4)
+    @discord.ui.button(label="Moderation commands (owners)", style=discord.ButtonStyle.primary, row=4)
     async def moderation(self, interaction: discord.Interaction, button: discord.ui.Button[ServerPanel]) -> None:
+        if not await self.module.owner_only(interaction, self.row, "setup.server.moderation"):
+            await reply(interaction, OWNER_ONLY_TEXT)
+            return
         values = await self.module.ctx.settings.all(scope=self.row.shard_id)
         await interaction.response.send_modal(ModerationModal(self, values))
 
@@ -802,8 +828,11 @@ class ServerPanel(AdminView):
         values = await self.module.ctx.settings.all(scope=self.row.shard_id)
         await interaction.response.send_modal(ServerOptionsModal(self, values))
 
-    @discord.ui.button(label="Console rules", style=discord.ButtonStyle.primary, row=4)
+    @discord.ui.button(label="Console rules (owners)", style=discord.ButtonStyle.primary, row=4)
     async def console_rules(self, interaction: discord.Interaction, button: discord.ui.Button[ServerPanel]) -> None:
+        if not await self.module.owner_only(interaction, self.row, "setup.server.console_rules"):
+            await reply(interaction, OWNER_ONLY_TEXT)
+            return
         values = await self.module.ctx.settings.all(scope=self.row.shard_id)
         await interaction.response.send_modal(ConsoleRulesModal(self, values))
 

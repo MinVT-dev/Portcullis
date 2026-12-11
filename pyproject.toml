@@ -12,12 +12,12 @@ requires-python = ">=3.11"
 dependencies = [
     "aiohttp>=3.10,<4",
     "pydantic>=2.6,<3",
-    "aiosqlite>=0.20,<1",
+    "aiosqlite>=0.22.1,<1",
     "discord.py>=2.5,<3",
     # Status banners (/server banner and the image board). Pillow's licence (HPND) is AGPL-compatible.
     "pillow>=10.1",
     # The OS keyring (Windows Credential Manager, macOS Keychain, Secret Service) for the bot's secrets.
-    "keyring>=25",
+    "keyring>=25.7.0",
     # Windows has no system time zone database, so zoneinfo needs this (harmless elsewhere).
     "tzdata>=2024.1",
     # Reads the requirement lines above for the start-up dependency check (portcullis/ops/deps.py).
@@ -28,8 +28,8 @@ dependencies = [
 # Optional runtime packages. discord.py logs "voice will NOT be supported" without these; the bot works
 # without them, and the start-up dependency check installs them when it runs inside a virtualenv.
 voice = [
-    "PyNaCl>=1.5",
-    "davey>=0.1",
+    "PyNaCl>=1.6.2",
+    "davey>=0.2.0",
 ]
 dev = [
     "pytest>=8",
@@ -39,7 +39,7 @@ dev = [
     "datamodel-code-generator==0.90.0",
     "black==26.10.1",
     "isort==8.0.1",
-    "pip-audit>=2.7",
+    "pip-audit>=2.10.1",
 ]
 
 # The AMP client lives in packages/portcullis-api so others can use it on its own. Installing this

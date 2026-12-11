@@ -51,6 +51,8 @@ pip install -e ".[dev]"
 pytest -q
 ```
 
+Development installs use the version ranges in `pyproject.toml`. What users run is the hash-locked `requirements.lock`: after you add or raise a dependency in `pyproject.toml`, run `python tools/lock.py` (needs [uv](https://docs.astral.sh/uv/)) and commit the new lock with it. `python tools/lock.py --check` verifies it without network and runs in CI.
+
 Linux or macOS:
 
 ```sh

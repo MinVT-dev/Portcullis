@@ -8,7 +8,7 @@ import re
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 import discord
@@ -51,8 +51,17 @@ NODE_GROUPS = (
 )
 ROLE_GRANTS = "role_grants"  # bot scope: {group: [role ids]}
 SERVER_OPERATORS = "operator_roles"  # server scope: [role ids] that may do everything on that server
-# Only owners may change these, here and through /admin import: they hand out operator powers.
-OWNER_ONLY_KEYS = frozenset({ROLE_GRANTS, SERVER_OPERATORS})
+# Console command templates, quick commands and the console rules. What they hold is sent to the game's
+# console (or decides what may be sent or seen), so changing them is changing what a moderator's button does.
+# Keep the strings in step with bot/server.py (SAY_KEY, QUICK_KEY) and bot/setup.py (the template keys):
+# tests/test_owner_only.py checks they match.
+TEMPLATE_KEYS = frozenset({"whitelist_add", "whitelist_remove", "say", "kick", "ban", "unban"})
+QUICK_COMMANDS_KEY = "quick_commands"
+CONSOLE_KEYS = TEMPLATE_KEYS | {QUICK_COMMANDS_KEY, "console_denylist", "console_hide"}
+# Only owners may change these, here and through /admin import: they hand out operator powers or decide
+# which commands reach a game's console.
+OWNER_ONLY_KEYS = frozenset({ROLE_GRANTS, SERVER_OPERATORS}) | CONSOLE_KEYS
+OWNER_ONLY_TEXT = "Only the bot's owners (PORTCULLIS_OWNER_IDS) can change console commands and console rules."
 
 # Bot-wide channels and roles set in /setup bot.
 ALERT_CHANNEL, ALERT_ROLE = "alert_channel", "alert_role"  # outages, crashes, high load, old backups
@@ -143,22 +152,50 @@ def fill(template: str, **values: str) -> str:
     return template
 
 
+LOCKDOWN_KEY = "lockdown"  # bot scope: {"by": user id, "at": ISO time} while on, absent while off
+
+
+class Lockdown:
+    """While on, only the bot's owners can use staff powers (see ``/admin lockdown``). It lives on the
+    ``Access`` object, so every check that goes through ``Access`` honours it, including the ones that don't
+    go through ``Ctx.allowed``. The database keeps it across restarts."""
+
+    def __init__(self) -> None:
+        self.on = False
+        self.by: int | None = None
+        self.at: str | None = None
+
+
 @dataclass(frozen=True)
 class Access:
     """Owners can do everything. Moderators are members with an operator role (power, send, backups,
-    whitelist decisions, polls, /user). Admins are members with Manage Server (/setup, /audit, /admin)."""
+    whitelist decisions, polls, /user). Admins are members with Manage Server (/setup, /audit, /admin).
+    In lockdown nobody but the owners is either."""
 
     owner_ids: frozenset[int] = frozenset()
     operator_role_ids: frozenset[int] = frozenset()
+    lock: Lockdown = field(default_factory=Lockdown, compare=False, repr=False)
+
+    @property
+    def locked(self) -> bool:
+        return self.lock.on
 
     def is_owner(self, user: Any) -> bool:
         return user.id in self.owner_ids
 
+    def lockdown_blocks(self, user: Any) -> bool:
+        """True when lockdown is on and ``user`` is not an owner."""
+        return self.lock.on and not self.is_owner(user)
+
     def is_mod(self, user: Any) -> bool:
+        if self.lockdown_blocks(user):
+            return False
         roles = {r.id for r in getattr(user, "roles", ())}
         return self.is_owner(user) or bool(roles & self.operator_role_ids)
 
     def is_admin(self, user: Any) -> bool:
+        if self.lockdown_blocks(user):
+            return False
         perms = getattr(user, "guild_permissions", None)
         return self.is_owner(user) or bool(perms and perms.manage_guild)
 
@@ -186,6 +223,9 @@ class Ctx:
     missing_channels: dict[int, float] = field(default_factory=dict)
     emojis: Emojis = field(default_factory=lambda: EMOJI)
     live_cards: Any = None  # LiveCards, set by Modules
+    # The host checks (run user, file permissions, transport, secrets, lock drift) for /admin security. The
+    # entry point sets it, because only it knows the settings. Returns ``ops.hardening.Finding`` objects.
+    host_check: Callable[[], list[Any]] = lambda: []
 
     def __post_init__(self) -> None:
         self.servers = ServerRepo(self.db)
@@ -202,8 +242,37 @@ class Ctx:
         self.events = EventRepo(self.db)
         self.alert_rules = AlertRuleRepo(self.db)
 
+    @property
+    def locked(self) -> bool:
+        return self.access.locked
+
+    def lockdown_blocks(self, user: Any) -> bool:
+        return self.access.lockdown_blocks(user)
+
+    async def load_lockdown(self) -> bool:
+        """Read the stored lockdown at start-up, so a restart never lifts it. Returns whether it is on."""
+        stored = await self.settings.get(LOCKDOWN_KEY)
+        lock = self.access.lock
+        lock.on = isinstance(stored, dict)
+        lock.by = as_id(stored.get("by")) if isinstance(stored, dict) else None
+        lock.at = str(stored.get("at")) if isinstance(stored, dict) and stored.get("at") else None
+        return lock.on
+
+    async def set_lockdown(self, on: bool, by: int) -> None:
+        """Turn lockdown on or off and remember it. The caller checks that ``by`` is an owner."""
+        lock = self.access.lock
+        if on:
+            lock.on, lock.by, lock.at = True, by, datetime.now(UTC).isoformat(timespec="seconds")
+            await self.settings.set(LOCKDOWN_KEY, {"by": by, "at": lock.at}, by=by)
+        else:
+            lock.on, lock.by, lock.at = False, None, None
+            await self.settings.delete(LOCKDOWN_KEY)
+
     async def allowed(self, user: Any, node: str, shard_id: str | None = None) -> bool:
-        """Full operators, a role granted the node's group, or one of the server's own operator roles."""
+        """Full operators, a role granted the node's group, or one of the server's own operator roles.
+        Nobody but an owner in lockdown."""
+        if self.access.lockdown_blocks(user):
+            return False
         if self.access.is_mod(user):
             return True
         roles = role_ids(user)
@@ -220,6 +289,8 @@ class Ctx:
 
     async def is_staff(self, user: Any) -> bool:
         """Anyone with some operator power, anywhere. Decides what /help lists."""
+        if self.access.lockdown_blocks(user):
+            return False
         if self.access.is_mod(user):
             return True
         roles = role_ids(user)
@@ -234,6 +305,8 @@ class Ctx:
         return False
 
     async def sees_hidden(self, user: Any, shard_id: str) -> bool:
+        if self.access.lockdown_blocks(user):
+            return False
         if self.access.is_mod(user):
             return True
         return bool(role_ids(user) & set(id_list(await self.settings.get(SERVER_OPERATORS, scope=shard_id))))

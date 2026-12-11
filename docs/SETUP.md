@@ -29,32 +29,38 @@ To update later, run `git pull` in the same folder.
 
 ```powershell
 py -3 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install --upgrade pip
-.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
+.\.venv\Scripts\python.exe -m pip install --require-hashes --no-deps --only-binary=:all: -r requirements.lock
+.\.venv\Scripts\python.exe -m pip install --no-deps --no-build-isolation -e .
 ```
 
-Linux or macOS:
+Linux or macOS (Debian and Ubuntu: `sudo apt install python3-venv` first if `python3 -m venv` complains):
 
 ```sh
 python3 -m venv .venv
-.venv/bin/python -m pip install --upgrade pip
-.venv/bin/python -m pip install -e ".[dev]"
+.venv/bin/python -m pip install --require-hashes --no-deps --only-binary=:all: -r requirements.lock
+.venv/bin/python -m pip install --no-deps --no-build-isolation -e .
 ```
+
+**Why this isn't just `pip install -e .`:** `requirements.lock` lists every package Portcullis needs, at one exact version, with a checksum for each file. pip refuses anything that doesn't match, and `--only-binary` means no package's setup script runs on your machine. Poisoned releases of popular packages are how bots like this get their tokens stolen, and a lock is the cheapest defence. Only releases at least a week old are in it. To change a version, see [Hardening](HARDENING.md#the-lock-file).
 
 ### Start-up package check
 
 Every start (`python -m portcullis`) first compares the packages in `pyproject.toml` with what is installed, so a pulled update that adds a package doesn't crash the bot half-way. What it does:
 
-- Missing **required** packages (for example `tzdata`, which Windows needs for time zones) are installed with `python -m pip install` using the same Python, **only inside a virtual environment**, and only the exact lines from this project's own `pyproject.toml`. Nothing comes from `.env`, Discord or the network. What was installed is printed, logged, shown in the start-up banner and posted in the alert channel when one is set.
-- Missing **optional** packages (the `voice` extra: `PyNaCl` and `davey`, which silence discord.py's "voice will NOT be supported" warnings) are installed the same way; if that fails the bot starts anyway and says so.
-- If a required package can't be installed (offline, or not in a virtual environment) the bot stops with the exact `pip install` command to run.
+- Missing **required** packages (for example `tzdata`, which Windows needs for time zones) are installed with `python -m pip install --require-hashes` from `requirements.lock`, using the same Python, **only inside a virtual environment**. Nothing is installed that the lock doesn't list with a checksum, and nothing comes from `.env` or Discord. What was installed is printed, logged, shown in the start-up banner and posted in the alert channel when one is set.
+- Missing **optional** packages (the `voice` extra: `PyNaCl` and `davey`, which silence discord.py's "voice will NOT be supported" warnings) come from the same lock; if that fails the bot starts anyway and says so.
+- If the lock is missing or has an unhashed line, nothing is installed and the bot says so. If a required package can't be installed (offline, or not in a virtual environment) the bot stops with the exact `pip install` command to run.
+- Packages that are installed but at a different version than the lock are reported, so you know they weren't checked against its hashes.
 - `python -m portcullis --check` only reports what is missing and installs nothing. Turn installing off with `--no-auto-install` or `PORTCULLIS_AUTO_INSTALL=off`.
 
 This guide calls `.venv\Scripts\python.exe` directly, so you never need to "activate" the environment. If you'd rather activate it (`.\.venv\Scripts\Activate.ps1`) and PowerShell refuses with "running scripts is disabled", run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once, or just keep using the full path.
 
-## 4. Run the tests
+## 4. Run the tests (optional)
+
+The tests need the development tools, which aren't in the lock:
 
 ```powershell
+.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
@@ -255,7 +261,8 @@ Ctrl+C (or Ctrl+Break, or SIGTERM from a service manager or `docker stop`) stops
 
 ```powershell
 git pull
-.\.venv\Scripts\python.exe -m pip install -e .
+.\.venv\Scripts\python.exe -m pip install --require-hashes --no-deps --only-binary=:all: -r requirements.lock
+.\.venv\Scripts\python.exe -m pip install --no-deps --no-build-isolation -e .
 .\.venv\Scripts\python.exe -m portcullis --check
 ```
 
@@ -314,6 +321,8 @@ Three levels: **everyone** in the server; **operators** (members with a role in 
 | `/admin diagnostics` | admins | Checks the connection to AMP and every server, and shows the relays and the bot's status. A server line with a 403 names the AMP permission the bot lacks. It also lists what the bot's AMP account may do, and warns if it is a full admin account. |
 | `/admin export` / `/admin import <file>` | admins | Download all Portcullis settings as a file, and restore them. Gatekeeper V3 databases can't be imported yet. |
 | `/admin bot <status\|sync\|stop>` | owners | Status (uptime, Discord latency, versions, database), re-sync the slash commands to this Discord server, or stop the bot (asks first; a service manager or AMP starts it again). |
+| `/admin security` | owners | A self-check card: whether the bot's AMP account is a full admin, who runs the bot, file permissions, HTTPS, where the secrets are kept, whether the installed packages match `requirements.lock`, which Discord roles hold which powers, every quick command, and how many attempts were refused in the last day. It never shows a password, token, port or local address. See [Hardening](HARDENING.md). |
+| `/admin lockdown <on\|off\|status>` | owners | Emergency switch. While it's on, nobody but the bot's owners can use any staff power: not operators, not Manage Server members, not granted or per-server roles, and members can't start servers. Reads and `/health` still work. It survives a restart, is audited and is announced in the staff channel. See [If you think it was hacked](INCIDENT.md). |
 | `/admin safety <server>` | bot owner | Who else may use direct controls (force kill, restoring and deleting backups) on that one server, and whether an update makes a backup first. Never available for AMP's own instance. |
 | `/admin network` | bot owner | Whether status cards show the public host and whether route problems raise alerts. Only the *Public host / IP* of a spire (Spire > Settings > Networking) is ever shown. Ports and private addresses never are. |
 | `/health` | everyone | One line each for AMP, Discord, the servers, the live status cards, the brand emojis and the database, with ✅ ⚠️ ❌. Details are in `/admin diagnostics`. |
@@ -339,19 +348,19 @@ Mentions never ping: everything the bot posts has `@everyone`, `@here`, user and
 
 ### 8.6 Server and bot settings
 
-`/setup server <server>` opens a panel for one server:
+`/setup server <server>` opens a panel for one server. The items marked **(owners)** decide what reaches a game's console (or hide it), so only the bot's owners (`PORTCULLIS_OWNER_IDS`) can change them. Members with just Manage Server see them but get "Only the bot's owners..." and the attempt is audited. `/admin import` skips them unless an owner runs it.
 
 - three channel pickers for the console, events and chat relays, and a **Stop all relays** button;
 - **Name and visibility**: the name shown in Discord, a short prefix, whether members can see the server at all, and whether only donators (marked on `/user`) may make whitelist requests for it;
-- **Game commands**: the console commands Portcullis sends for that game, with `{name}` or `{message}` where the player name or text goes. Examples: `whitelist add {name}`, `whitelist remove {name}`, `say {message}`. Each game has its own; check its console help. Whitelist commands and `/server send ... as:chat` stay off for a server until these are filled in.
+- **Game commands (owners)**: the console commands Portcullis sends for that game, with `{name}` or `{message}` where the player name or text goes. Examples: `whitelist add {name}`, `whitelist remove {name}`, `say {message}`. Each game has its own; check its console help. Whitelist commands and `/server send ... as:chat` stay off for a server until these are filled in.
 
 `/setup bot` sets the channel where whitelist requests appear, with Approve and Deny buttons for operators. Until a channel is set, whitelist requests are off. The requester gets a direct message with the decision, if they allow messages from server members.
 
-- **Moderation commands**: the kick, ban and unban commands for `/player moderate`, with `{name}` and `{reason}`, for example `kick {name} {reason}`. Each stays off until filled in.
+- **Moderation commands (owners)**: the kick, ban and unban commands for `/player moderate`, with `{name}` and `{reason}`, for example `kick {name} {reason}`. Each stays off until filled in.
 - **Options**: the address players connect to (shown on `/server status`), whether any member may start the server while it's stopped (once every 2 minutes, logged), whether first joins are posted in the events channel (on by default; they start once Portcullis has a day of join history), and CPU and memory alert thresholds in percent (an alert when it stays above for 5 minutes).
-- **Console rules**: **hidden console lines**, one rule per line, kept out of the console relay and `/server console`. A rule is text matched anywhere in a line, ignoring case, or a regular expression after `re:` (for example `re:\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}` hides IP addresses). Up to 25 rules, of which up to 10 `re:` rules. Because a player can put any text in a console line, patterns that could freeze the bot are refused: a repeated part that itself repeats or has alternatives (`(a+)+`, `(a|aa)+`), back-references, and more than two parts that repeat without a small limit (write `\d{1,3}`, not `\d+`). Only the first 300 characters of a line are checked against `re:` rules. And **blocked console commands**: command words such as `op stop ban-ip` that `/server send` refuses for everyone but owners. The check also catches `minecraft:op` and `execute ... run op`, but not aliases a game or plugin adds, so treat it as a guard against mistakes, not a lock. Quick commands aren't checked, because only admins set them.
+- **Console rules (owners)**: **hidden console lines**, one rule per line, kept out of the console relay and `/server console`. A rule is text matched anywhere in a line, ignoring case, or a regular expression after `re:` (for example `re:\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}` hides IP addresses). Up to 25 rules, of which up to 10 `re:` rules. Because a player can put any text in a console line, patterns that could freeze the bot are refused: a repeated part that itself repeats or has alternatives (`(a+)+`, `(a|aa)+`), back-references, and more than two parts that repeat without a small limit (write `\d{1,3}`, not `\d+`). Only the first 300 characters of a line are checked against `re:` rules. And **blocked console commands**: command words such as `op stop ban-ip` that `/server send` refuses for everyone but owners. The check also catches `minecraft:op` and `execute ... run op`, but not aliases a game or plugin adds, so treat it as a guard against mistakes, not a lock. Quick commands aren't checked, because only admins set them.
 - **Server operators (owners)**: roles that may do everything on this server and nothing elsewhere. Only owners can set them.
-- **Quick commands**: up to 5 one-click console commands, one per line as `Label = command`, for example `Save world = save`. They show as buttons under `/server status` for operators, and each press is logged with its label.
+- **Quick commands (owners)**: up to 5 one-click console commands, one per line as `Label = command`, for example `Save world = save`. They show as buttons under `/server status` for operators, and each press is logged with its label.
 
 `/setup bot` also has a channel picker for the **live server board**: one message that Portcullis keeps editing with every server's state and player count (hidden servers left out). It updates at most every 2 minutes, and waits longer after a Discord rate limit. If someone deletes the message, the next update posts a new one. **Turn the server board off** stops it; delete the old message yourself.
 
