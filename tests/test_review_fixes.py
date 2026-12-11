@@ -25,7 +25,7 @@ from portcullis_api.client import AmpClient
 from portcullis_api.testing import PASSWORD, SHARD_ID, USERNAME, FakeAmp
 from tests.fakes.amp import FakeAmpPort
 from tests.fakes.discord import FakeChannel, FakeInteraction, FakeMember, FakeRole
-from tests.test_bot import CREATIVE, SECRET, SURVIVAL, Harness, admin, db, h, member, operator  # noqa: F401
+from tests.test_bot import CREATIVE, SECRET, SURVIVAL, Harness, admin, db, h, member, operator, owner  # noqa: F401
 
 NOW = datetime(2026, 11, 25, 12, 0, tzinfo=UTC)
 ALERTS = 55  # a channel the harness's client knows
@@ -225,7 +225,7 @@ async def test_import_refuses_console_templates_that_are_not_one_line(h: Harness
             "settings": {SURVIVAL: {"whitelist_add": "whitelist add {name}\nop {name}", "kick": "kick {name}",
                                     "ban": 7, QUICK_KEY: [{"label": "Save", "command": "save\nstop"},
                                                           {"label": "Day", "command": "time set day"}]}}}
-    _, _, problems = await h.m.admin.import_data(data, by=40)
+    _, _, problems = await h.m.admin.import_data(data, by=40, owner=True)
     assert await h.ctx.settings.get("whitelist_add", scope=SURVIVAL) is None
     assert await h.ctx.settings.get("ban", scope=SURVIVAL) is None
     assert await h.ctx.settings.get("kick", scope=SURVIVAL) == "kick {name}"
@@ -241,7 +241,7 @@ async def test_import_refuses_console_templates_that_are_not_one_line(h: Harness
 async def test_setup_refuses_templates_with_control_characters(h: Harness) -> None:
     row = await h.ctx.servers.get(SURVIVAL)
     assert row is not None
-    i = FakeInteraction(admin())
+    i = FakeInteraction(owner())
     assert "one line" in (await h.m.setup.save_commands(i, row, {"whitelist_add": "whitelist add {name}\rop x"}) or "")
     assert "one line" in (await h.m.setup.save_mod_commands(i, row, {"kick": "kick {name}\x00"}) or "")
     assert await h.m.setup.save_mod_commands(i, row, {"kick": "kick {name} {reason}"}) is None

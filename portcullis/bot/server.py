@@ -271,7 +271,8 @@ class ServerModule(Module):
                 extra["view"] = LicenceButtons(self, row, can_accept=can_accept, can_decline=True)
         elif can_power or quick:
             extra["view"] = PowerButtons(self, row, quick)
-        elif status.state is ServerState.STOPPED and await self.ctx.settings.get(START_KEY, False, scope=row.shard_id):
+        elif status.state is ServerState.STOPPED and not self.ctx.locked and \
+                await self.ctx.settings.get(START_KEY, False, scope=row.shard_id):
             extra["view"] = PowerButtons(self, row, start_only=True)
         address = await self.ctx.settings.get(CONNECT_KEY, scope=row.shard_id)
         await reply(interaction, embed=status_embed(row, status, address), **extra)
@@ -296,7 +297,8 @@ class ServerModule(Module):
         node = f"server.power.{power.value}"
         on_demand = False
         if not await self.ctx.allowed(interaction.user, node, row.shard_id):
-            if power is PowerAction.START and await self.ctx.settings.get(START_KEY, False, scope=row.shard_id):
+            if power is PowerAction.START and not self.ctx.locked and \
+                    await self.ctx.settings.get(START_KEY, False, scope=row.shard_id):
                 on_demand = True
             elif not await self.require_mod(interaction, node, row.shard_id):
                 return
@@ -400,8 +402,8 @@ class ServerModule(Module):
             return
         template = await self.ctx.settings.get(SAY_KEY, scope=row.shard_id)
         if not template:
-            await reply(interaction, f"{escape(row.name)} has no chat command, so players can't be warned. An admin "
-                                     "can add one in `/setup server` (for example `say {message}`), or use a "
+            await reply(interaction, f"{escape(row.name)} has no chat command, so players can't be warned. A bot "
+                                     "owner can add one in `/setup server` (for example `say {message}`), or use a "
                                      "plain restart.")
             return
         task = self.restarts.get(row.shard_id)
@@ -575,7 +577,7 @@ class ServerModule(Module):
         if as_ == "chat":
             template = await self.ctx.settings.get(SAY_KEY, scope=row.shard_id)
             if not template:
-                await reply(interaction, f"{escape(row.name)} has no chat command set up. An admin can add one in "
+                await reply(interaction, f"{escape(row.name)} has no chat command set up. A bot owner can add one in "
                                          "`/setup server` (for example `say {message}`).")
                 return
             line = fill(template, message=text)
@@ -585,7 +587,7 @@ class ServerModule(Module):
             if word and not self.ctx.access.is_owner(interaction.user):
                 await self.ctx.audit.record(node, actor_id=interaction.user.id, shard_id=row.shard_id,
                                             target=word, result="denied")
-                await reply(interaction, f"`{word}` is blocked on {escape(row.name)}. An admin can change the "
+                await reply(interaction, f"`{word}` is blocked on {escape(row.name)}. A bot owner can change the "
                                          "blocked commands in `/setup server` → Console rules.")
                 return
         await interaction.response.defer(ephemeral=True, thinking=True)

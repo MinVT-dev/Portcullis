@@ -127,6 +127,8 @@ class PortcullisBot(discord.Client):
         self.tree.clear_commands(guild=None)
         await self.tree.sync(guild=guild)  # guild commands show up at once
         await self.tree.sync()  # removes any global copies an older build registered
+        if await self.ctx.load_lockdown():
+            log.warning("lockdown is ON (set by an owner earlier): only owners can use staff powers")
         closed = await self.ctx.players.close_all()  # sessions still open from before a restart
         if closed:
             log.info("closed %d player session(s) left open by the last run", closed)

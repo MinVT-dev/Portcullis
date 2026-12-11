@@ -16,11 +16,14 @@ from __future__ import annotations
 import asyncio
 import sys
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import TextIO
 
 import discord
 
 from portcullis.amp import AmpClient, Credentials
+from portcullis.amp.port import AmpServerPort
+from portcullis.ops import deps, hardening
 from portcullis.ops.banner import BootInfo, can_draw, show
 from portcullis.ops.settings import Checked, version
 from portcullis_api.redact import Redactor
@@ -34,7 +37,7 @@ async def check_panel(checked: Checked, redactor: Redactor) -> tuple[bool, str]:
                     keep_session_renewed=False)
     try:
         await asyncio.wait_for(amp.start(), TIMEOUT)
-        return True, f"logged in as {s.amp_username}"
+        return True, f"logged in as {s.amp_username}" + await account_note(amp)
     except TimeoutError:
         return False, f"no answer within {TIMEOUT:.0f} s. Is AMP_URL right and the panel running?"
     except Exception as exc:  # noqa: BLE001 - reported, not raised
@@ -48,6 +51,16 @@ async def check_panel(checked: Checked, redactor: Redactor) -> tuple[bool, str]:
         return False, redactor.text(f"{name}: {exc}")
     finally:
         await amp.close()
+
+
+async def account_note(amp: AmpClient) -> str:
+    """" (full admin access: see docs/HARDENING.md)" when the bot's account can do everything, else nothing."""
+    try:
+        grants = await asyncio.wait_for(AmpServerPort(amp).permissions(), TIMEOUT)
+    except Exception:  # noqa: BLE001 - a courtesy line; the login itself worked
+        return ""
+    return " (WARNING: full admin access, give the bot a smaller role: docs/HARDENING.md)" \
+        if hardening.is_full_access(grants) else ""
 
 
 async def check_discord(checked: Checked) -> tuple[bool, str]:
@@ -72,6 +85,12 @@ async def check_discord(checked: Checked) -> tuple[bool, str]:
         await client.close()
 
 
+def host_findings(checked: Checked) -> list[hardening.Finding]:
+    """The checks that need no login: who runs the bot, file permissions, HTTPS, secrets, the lock."""
+    s = checked.settings
+    return hardening.host_report(s, checked.ops.log_file, checked.ops.state_file, Path(".env"), deps.LAST)
+
+
 async def run_checks(checked: Checked, *, offline: bool = False, stream: TextIO | None = None,
                      panel: Callable[[Checked, Redactor], Awaitable[tuple[bool, str]]] = check_panel,
                      discord_check: Callable[[Checked], Awaitable[tuple[bool, str]]] = check_discord) -> int:
@@ -91,6 +110,8 @@ async def run_checks(checked: Checked, *, offline: bool = False, stream: TextIO 
                   last_run="(dry run: nothing is started or written)", warnings=checked.warnings),
          stream)
     print("Settings: all valid.", file=stream)
+    for finding in host_findings(checked):
+        print(f"{ok_mark if not finding.problem else '!'} {finding.title}: {finding.text}", file=stream)
     for name, ok, detail in results:
         print(f"{ok_mark if ok else bad_mark} {name}: {detail}", file=stream)
     if any(not ok for _name, ok, _detail in results):

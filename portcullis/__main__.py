@@ -20,6 +20,7 @@ import argparse
 import asyncio
 import logging
 import time
+from pathlib import Path
 from typing import Any
 
 import discord
@@ -32,7 +33,7 @@ from portcullis.config import ConfigError, Settings
 from portcullis.core.games import game_hooks
 from portcullis.core.guard import GuardedPort, panel_down
 from portcullis.db.database import Database
-from portcullis.ops import deps, logs
+from portcullis.ops import deps, hardening, logs
 from portcullis.ops.banner import BootInfo, panel_address
 from portcullis.ops.banner import show as show_banner
 from portcullis.ops.check import run_checks
@@ -89,6 +90,19 @@ async def first_login(amp: AmpClient) -> tuple[bool, str]:
     return True, "reachable, logged in"
 
 
+async def check_account(port: AmpServerPort, ops: OpsSettings, warnings: list[str]) -> None:
+    """Warn (or, with PORTCULLIS_FULL_GRANTS=refuse, stop) when the bot's AMP account can do everything."""
+    try:
+        grants = await asyncio.wait_for(port.permissions(), LOGIN_TIMEOUT)
+    except Exception as exc:  # noqa: BLE001 - not being able to read them is not a reason to stop
+        log.debug("could not read the AMP account's permissions: %s", type(exc).__name__)
+        return
+    before = len(warnings)
+    hardening.enforce(hardening.grants_finding(grants), ops.full_grants, "PORTCULLIS_FULL_GRANTS", warnings)
+    for warning in warnings[before:]:
+        log.warning(warning)
+
+
 async def login_later(amp: AmpClient, first_wait: float = 10.0) -> None:
     """Keep trying to log in after a start with the panel down, waiting longer each time (up to 2 minutes)."""
     wait = first_wait
@@ -123,9 +137,13 @@ def quiet_ops() -> OpsSettings:
 async def run(settings: Settings, ops: OpsSettings | None = None, warnings: list[str] | None = None,
               notice: list[str] | None = None) -> str:
     ops = ops or quiet_ops()
+    hardening.use_private_umask()  # files created from here on (database, state, logs) are owner-only on Linux
     redactor = logs.setup(settings, ops)
     use_scrubber(redactor.text)  # error text shown in Discord and the audit log is masked too
-    for warning in warnings or []:
+    warnings = list(warnings or [])
+    hardening.enforce(hardening.run_user_finding(hardening.running_as_admin()), ops.run_as_admin,
+                      "PORTCULLIS_RUN_AS_ADMIN", warnings)
+    for warning in warnings:
         log.warning(warning)
     assert settings.discord_token is not None and settings.guild_id is not None  # checked by config.load
     state = StateFile(ops.state_file)
@@ -138,11 +156,18 @@ async def run(settings: Settings, ops: OpsSettings | None = None, warnings: list
 
         db = await Database.open(settings.database)
         try:
+            fixed = hardening.tighten(hardening.data_paths(settings, ops.log_file, ops.state_file, Path(".env")))
+            if fixed:
+                log.info("made %d file(s) and folder(s) private (owner only): %s", len(fixed),
+                         ", ".join(str(p) for p in fixed[:6]))
             amp = AmpClient(settings.amp_url, Credentials(settings.amp_username, settings.amp_password),
                             redactor=redactor)
             try:
                 panel_ok, panel_text = await first_login(amp)
-                port = GuardedPort(AmpServerPort(amp), retries=ops.panel_retries, trip_after=ops.panel_trip_after)
+                inner = AmpServerPort(amp)
+                if panel_ok:
+                    await check_account(inner, ops, warnings)
+                port = GuardedPort(inner, retries=ops.panel_retries, trip_after=ops.panel_trip_after)
                 recovered = port.import_statuses(saved)
                 show_banner(settings, ops, BootInfo(version=version(), panel=panel_text, panel_ok=panel_ok,
                                                     last_run=describe(state.last_run), warnings=warnings or []))
@@ -156,6 +181,8 @@ async def run(settings: Settings, ops: OpsSettings | None = None, warnings: list
                     guild_id=settings.guild_id,
                     hooks=game_hooks,
                 )
+                bot.ctx.host_check = lambda: hardening.host_report(
+                    settings, ops.log_file, ops.state_file, Path(".env"), deps.LAST, names_only=True)
                 extras = start_extras(bot, ops)
                 if notice:
                     extras.append(asyncio.create_task(announce(bot, notice), name="portcullis-deps-notice"))
@@ -269,6 +296,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         notes = deps.LAST.lines() if deps.LAST is not None else []
         reason = asyncio.run(run(settings, checked.ops, [*checked.warnings, *notes], notice=notes))
+    except hardening.HardeningRefused as exc:
+        log.error("Portcullis won't start: %s", exc)
+        logs.close()
+        return 2
     except AuthFailed:
         log.error("AMP refused the bot's login. Check AMP_USERNAME and AMP_PASSWORD in .env.")
         return 1

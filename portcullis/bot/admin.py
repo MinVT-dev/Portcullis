@@ -19,6 +19,7 @@ from discord import app_commands
 from portcullis.bot.base import (
     BAD,
     OWNER_ONLY_KEYS,
+    TEMPLATE_KEYS,
     Module,
     card,
     code,
@@ -33,6 +34,7 @@ from portcullis.bot.base import (
 from portcullis.bot.emojis import SET
 from portcullis.bot.errors import plain_error
 from portcullis.bot.refresh import minutes
+from portcullis.bot.security import security_embed, set_lockdown
 from portcullis.bot.v3map import STATUS_LABELS, lookup, search
 from portcullis.core.relay import escape
 from portcullis.db.features import all_settings
@@ -47,8 +49,6 @@ def version(dist: str) -> str:
     except PackageNotFoundError:
         return "unknown"
 
-# Settings that hold console command templates (the keys /setup server writes).
-TEMPLATE_KEYS = frozenset({"whitelist_add", "whitelist_remove", "say", "kick", "ban", "unban"})
 _SERVER_TEXT = {"display_name": 64, "prefix": 16}  # column -> longest value an import may set
 
 
@@ -108,6 +108,8 @@ HELP = [
     ("/audit", "admin", "Who did what through Portcullis (stats: counts for 30 days)"),
     ("/admin diagnostics · export · import", "admin", "Health check and settings backup"),
     ("/admin bot", "owner", "Bot status, re-sync the commands, or stop the bot"),
+    ("/admin security", "owner", "A self-check: AMP grants, secrets, files, who holds which powers"),
+    ("/admin lockdown", "owner", "Emergency switch: only owners can use staff powers until it is turned off"),
 ]
 
 
@@ -405,6 +407,31 @@ class AdminModule(Module):
             embed.add_field(name="AMP preview build", value=f"stops working {discord.utils.format_dt(expires, 'R')}")
         await reply(interaction, embed=embed)
 
+    # ---------------------------------------------------------------- /admin security and lockdown (owners)
+
+    async def owner_gate(self, interaction: discord.Interaction, node: str) -> bool:
+        if self.ctx.access.is_owner(interaction.user):
+            return True
+        await self.ctx.audit.record(node, actor_id=interaction.user.id, result="denied")
+        await reply(interaction, "Only the bot's owners (PORTCULLIS_OWNER_IDS) can do that.")
+        return False
+
+    async def security(self, interaction: discord.Interaction) -> None:
+        if not await self.in_guild(interaction) or not await self.owner_gate(interaction, "admin.security"):
+            return
+        await thinking(interaction)  # the AMP permission check can take a few seconds
+        await reply(interaction, embed=await security_embed(self.ctx, interaction.guild))
+        await self.ctx.audit.record("admin.security", actor_id=interaction.user.id)
+
+    async def lockdown(self, interaction: discord.Interaction, mode: str) -> None:
+        if not await self.in_guild(interaction) or not await self.owner_gate(interaction, "admin.lockdown"):
+            return
+        if mode == "status":
+            lock = self.ctx.access.lock
+            await reply(interaction, "Lockdown is **on**." if lock.on else "Lockdown is **off**.")
+            return
+        await reply(interaction, await set_lockdown(self.ctx, interaction, mode == "on"))
+
     async def permission_text(self) -> str:
         """What the bot's AMP account may do, from ``GET /api/me/permissions``."""
         try:
@@ -445,7 +472,8 @@ class AdminModule(Module):
 
     async def import_data(self, data: Any, by: int, *, owner: bool = False) -> tuple[int, int, list[str]]:
         """Apply an export. Returns (servers updated, settings written, problems).
-        Operator role settings are only imported for owners: a file mustn't hand out powers."""
+        Operator roles, console commands and console rules are only imported for owners:
+        a file mustn't hand out powers or change what reaches a console."""
         if not isinstance(data, dict) or data.get("portcullis_export") != EXPORT_VERSION:
             return 0, 0, ["This isn't a Portcullis settings export (Gatekeeper V3 databases can't be imported yet)."]
         problems: list[str] = []
@@ -469,7 +497,8 @@ class AdminModule(Module):
                 continue
             for key, value in values.items():
                 if key in OWNER_ONLY_KEYS and not owner:
-                    problems.append(f"skipped {key} ({scope}): only owners can import operator roles")
+                    problems.append(f"skipped {key} ({scope}): only owners can import operator roles, "
+                                    "console commands and console rules")
                     continue
                 if key in TEMPLATE_KEYS and not valid_template(value):
                     # These are sent to the game's console, so a file gets the same check as the /setup form.
@@ -537,6 +566,17 @@ class AdminModule(Module):
                                       app_commands.Choice(name="Stop", value="stop")])
         async def bot_(interaction: discord.Interaction, action: str) -> None:
             await self.bot_action(interaction, action)
+
+        @group.command(name="security", description="A self-check of the bot's access and settings (owners)")
+        async def security(interaction: discord.Interaction) -> None:
+            await self.security(interaction)
+
+        @group.command(name="lockdown", description="Emergency switch: only owners can use staff powers (owners)")
+        @app_commands.choices(mode=[app_commands.Choice(name="On", value="on"),
+                                    app_commands.Choice(name="Off", value="off"),
+                                    app_commands.Choice(name="Status", value="status")])
+        async def lockdown(interaction: discord.Interaction, mode: str) -> None:
+            await self.lockdown(interaction, mode)
 
         @group.command(name="diagnostics", description="Check the connection to AMP and every server")
         async def diagnostics(interaction: discord.Interaction) -> None:
